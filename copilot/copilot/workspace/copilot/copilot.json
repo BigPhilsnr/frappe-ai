@@ -1,0 +1,62 @@
+{
+ "charts": [],
+ "creation": "2025-06-05 12:00:00.000000",
+ "developer_mode_only": 0,
+ "disable_user_customization": 0,
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "extends": "",
+ "extends_another_page": 0,
+ "icon": "robot",
+ "idx": 0,
+ "is_hidden": 0,
+ "label": "Copilot",
+ "links": [
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Chat Configuration",
+   "link_count": 0,
+   "link_to": "Copilot Chat Configuration",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Chat Sessions",
+   "link_count": 0,
+   "link_to": "Copilot Chat Session",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Copilot Chat",
+   "link_count": 0,
+   "link_to": "/copilot-chat",
+   "link_type": "Page",
+   "onboard": 0,
+   "type": "Link"
+  }
+ ],
+ "modified": "2025-06-05 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Copilot",
+ "name": "Copilot",
+ "owner": "Administrator",
+ "pin_to_bottom": 0,
+ "pin_to_top": 0,
+ "shortcuts": [
+  {
+   "color": "Blue",
+   "doc_view": "",
+   "label": "New Chat",
+   "link_to": "/copilot-chat",
+   "type": "Page"
+  }
+ ]
+}

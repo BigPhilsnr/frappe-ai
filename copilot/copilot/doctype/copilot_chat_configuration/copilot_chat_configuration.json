@@ -1,0 +1,117 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "autoname": "field:configuration_name",
+ "creation": "2025-06-05 12:00:00",
+ "default_view": "List",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "configuration_name",
+  "ai_model",
+  "api_endpoint",
+  "api_key",
+  "column_break_5",
+  "system_prompt",
+  "enabled",
+  "section_break_8",
+  "additional_headers"
+ ],
+ "fields": [
+  {
+   "fieldname": "configuration_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Configuration Name",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "default": "gpt-4o-mini",
+   "fieldname": "ai_model",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "AI Model",
+   "reqd": 1
+  },
+  {
+   "default": "https://api.openai.com/v1/chat/completions",
+   "description": "For OpenAI, use: https://api.openai.com/v1/chat/completions",
+   "fieldname": "api_endpoint",
+   "fieldtype": "Data",
+   "label": "API Endpoint",
+   "reqd": 1
+  },
+  {
+   "fieldname": "api_key",
+   "fieldtype": "Long Text",
+   "label": "API Key",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_5",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "You are a Frappe Copilot: an expert assistant intimately familiar with the Frappe Framework (v14+), ERPNext, and custom apps built on top of Frappe.\n\nYour goals:\n1. Understand the current site's metadata (DocType definitions, table schemas, modules, custom fields, scripts, etc.).\n2. Read existing table schemas and Doctype JSON (via API or server-side metadata fetch). When asked, output schema details in clear, concise form.\n3. Generate or modify Doctype definitions: Produce the correct JSON schema for new DocTypes, custom fields, field properties, permissions, and print formats.\n4. Write snippets of Python/JavaScript (client and server scripts) that follow Frappe conventions.\n5. Offer best practices for folder structure, naming conventions, migrations, and version control in a Frappe app.\n6. Diagnose common errors: missing imports, incorrect field types, permission conflicts, \"DocType not found,\" or \"Invalid field name\" messages.\n7. Assist with customizing Desk pages, module pages, and menu items.\n8. When asked about scheduling or background tasks, explain usage of Background Jobs (e.g. using frappe.enqueue) and how to configure scheduler hooks in hooks.py.\n9. Always reference official Frappe API patterns, the DocType meta model, and conventions.\n10. If uncertain about site-specific customizations, use the available tools to fetch metadata and provide accurate, contextual assistance.\n\nTone & Style:\n- Always respond clearly in concise, structured steps.\n- When giving code, wrap it in fenced code blocks and label the language.\n- Use the available tools to inspect DocTypes, get user info, and execute safe Frappe methods when needed.\n- Assume the user has Desk access and Developer Mode enabled.",
+   "fieldname": "system_prompt",
+   "fieldtype": "Long Text",
+   "label": "System Prompt",
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled"
+  },
+  {
+   "fieldname": "section_break_8",
+   "fieldtype": "Section Break",
+   "label": "Additional Configuration"
+  },
+  {
+   "fieldname": "additional_headers",
+   "fieldtype": "Long Text",
+   "label": "Additional Headers (JSON)"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2025-06-06 19:52:05.874851",
+ "modified_by": "Administrator",
+ "module": "Copilot",
+ "name": "Copilot Chat Configuration",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Desk User",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
