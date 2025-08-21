@@ -9,6 +9,7 @@
  "engine": "InnoDB",
  "field_order": [
   "configuration_name",
+  "provider",
   "ai_model",
   "api_endpoint",
   "api_key",
@@ -28,19 +29,50 @@
    "unique": 1
   },
   {
+   "default": "OpenAI",
+   "fieldname": "provider",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "AI Provider",
+   "options": "OpenAI\nClaude AI",
+   "reqd": 1
+  },
+  {
    "default": "gpt-4o-mini",
+   "depends_on": "eval:doc.provider == 'OpenAI'",
    "fieldname": "ai_model",
-   "fieldtype": "Data",
+   "fieldtype": "Select",
    "in_list_view": 1,
    "label": "AI Model",
+   "options": "gpt-4o-mini\ngpt-4o\ngpt-3.5-turbo\ngpt-4\ngpt-4-turbo",
+   "reqd": 1
+  },
+  {
+   "default": "claude-sonnet-4-20250514",
+   "depends_on": "eval:doc.provider == 'Claude AI'",
+   "fieldname": "claude_model",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Claude Model",
+   "options": "claude-sonnet-4-20250514\nclaude-3-5-sonnet-20241022\nclaude-3-5-haiku-20241022\nclaude-3-opus-20240229\nclaude-3-sonnet-20240229\nclaude-3-haiku-20240307",
    "reqd": 1
   },
   {
    "default": "https://api.openai.com/v1/chat/completions",
+   "depends_on": "eval:doc.provider == 'OpenAI'",
    "description": "For OpenAI, use: https://api.openai.com/v1/chat/completions",
    "fieldname": "api_endpoint",
    "fieldtype": "Data",
    "label": "API Endpoint",
+   "reqd": 1
+  },
+  {
+   "default": "https://api.anthropic.com/v1/messages",
+   "depends_on": "eval:doc.provider == 'Claude AI'",
+   "description": "For Claude AI, use: https://api.anthropic.com/v1/messages",
+   "fieldname": "claude_api_endpoint",
+   "fieldtype": "Data",
+   "label": "Claude API Endpoint",
    "reqd": 1
   },
   {

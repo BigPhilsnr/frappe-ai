@@ -173,16 +173,30 @@
           <div class="copilot-settings" id="copilot-settings">
             <div class="copilot-settings-title">Chat Settings</div>
             <div class="copilot-setting-item">
-              <span class="copilot-setting-label">Model</span>
-              <span class="copilot-setting-value">GPT-4</span>
+              <span class="copilot-setting-label">AI Provider</span>
+              <div class="copilot-setting-control">
+                <select id="copilot-provider-selector" class="copilot-select">
+                  <option value="">Loading...</option>
+                </select>
+                <button id="copilot-refresh-configs" class="copilot-btn-small" title="Refresh configurations">
+                  <i class="fa fa-refresh"></i>
+                </button>
+              </div>
             </div>
             <div class="copilot-setting-item">
-              <span class="copilot-setting-label">Temperature</span>
-              <span class="copilot-setting-value">0.7</span>
+              <span class="copilot-setting-label">Current Model</span>
+              <span class="copilot-setting-value" id="copilot-current-model">Loading...</span>
             </div>
             <div class="copilot-setting-item">
-              <span class="copilot-setting-label">Max Tokens</span>
-              <span class="copilot-setting-value">2048</span>
+              <span class="copilot-setting-label">Status</span>
+              <span class="copilot-setting-value" id="copilot-connection-status">
+                <i class="fa fa-circle text-success"></i> Connected
+              </span>
+            </div>
+            <div class="copilot-settings-actions">
+              <button id="copilot-test-connection" class="copilot-btn-secondary">
+                <i class="fa fa-plug"></i> Test Connection
+              </button>
             </div>
           </div>
           
@@ -307,6 +321,30 @@
           this.sendMessage();
         });
       });
+
+      // Settings panel controls
+      this.attachSettingsPanelListeners();
+    }
+
+    attachSettingsPanelListeners() {
+      const providerSelector = this.container.querySelector('#copilot-provider-selector');
+      const refreshConfigsBtn = this.container.querySelector('#copilot-refresh-configs');
+      const testConnectionBtn = this.container.querySelector('#copilot-test-connection');
+
+      if (providerSelector) {
+        providerSelector.addEventListener('change', (e) => this.switchConfiguration(e.target.value));
+      }
+
+      if (refreshConfigsBtn) {
+        refreshConfigsBtn.addEventListener('click', () => this.loadAvailableConfigurations());
+      }
+
+      if (testConnectionBtn) {
+        testConnectionBtn.addEventListener('click', () => this.testConnection());
+      }
+
+      // Load configurations when settings are first rendered
+      this.loadAvailableConfigurations();
     }
 
     attachContextPanelListeners() {
@@ -1066,6 +1104,166 @@
       setTimeout(() => {
         overlay.classList.add('active');
       }, 10);
+    }
+
+    async loadAvailableConfigurations() {
+      try {
+        const response = await frappe.call({
+          method: 'copilot.api.chat.get_available_configurations'
+        });
+
+        if (response.message) {
+          this.updateConfigurationSelector(response.message);
+        }
+      } catch (error) {
+        console.error('Error loading configurations:', error);
+        this.showNotification('Failed to load AI configurations', 'error');
+      }
+    }
+
+    updateConfigurationSelector(configurations) {
+      const selector = this.container.querySelector('#copilot-provider-selector');
+      const currentModelSpan = this.container.querySelector('#copilot-current-model');
+      
+      if (!selector) return;
+
+      // Clear existing options
+      selector.innerHTML = '';
+
+      // Find active configuration
+      let activeConfig = configurations.find(config => config.enabled);
+      
+      configurations.forEach(config => {
+        const option = document.createElement('option');
+        option.value = config.name;
+        option.textContent = `${config.provider} - ${config.model}`;
+        if (config.enabled) {
+          option.selected = true;
+        }
+        selector.appendChild(option);
+      });
+
+      // Update current model display
+      if (currentModelSpan && activeConfig) {
+        currentModelSpan.innerHTML = `
+          <span class="provider-badge ${activeConfig.provider.toLowerCase().replace(' ', '-')}">${activeConfig.provider}</span>
+          ${activeConfig.model}
+        `;
+      }
+    }
+
+    async switchConfiguration(configName) {
+      if (!configName) return;
+
+      try {
+        // Show loading state
+        const statusSpan = this.container.querySelector('#copilot-connection-status');
+        if (statusSpan) {
+          statusSpan.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Switching...';
+        }
+
+        const response = await frappe.call({
+          method: 'copilot.api.chat.switch_configuration',
+          args: {
+            config_name: configName
+          }
+        });
+
+        if (response.message.success) {
+          // Update UI
+          const currentModelSpan = this.container.querySelector('#copilot-current-model');
+          if (currentModelSpan) {
+            currentModelSpan.innerHTML = `
+              <span class="provider-badge ${response.message.config.provider.toLowerCase().replace(' ', '-')}">${response.message.config.provider}</span>
+              ${response.message.config.model}
+            `;
+          }
+
+          // Update status
+          if (statusSpan) {
+            statusSpan.innerHTML = '<i class="fa fa-circle text-success"></i> Connected';
+          }
+
+          // Show success notification
+          this.showNotification(response.message.message, 'success');
+
+          // Clear current session to force new session with new config
+          this.currentSession = null;
+          localStorage.removeItem('copilot_current_session');
+
+        } else {
+          throw new Error(response.message.error || 'Failed to switch configuration');
+        }
+
+      } catch (error) {
+        console.error('Error switching configuration:', error);
+        
+        // Reset status
+        const statusSpan = this.container.querySelector('#copilot-connection-status');
+        if (statusSpan) {
+          statusSpan.innerHTML = '<i class="fa fa-circle text-danger"></i> Error';
+        }
+
+        this.showNotification('Failed to switch AI provider', 'error');
+      }
+    }
+
+    async testConnection() {
+      try {
+        // Show loading state
+        const statusSpan = this.container.querySelector('#copilot-connection-status');
+        const testBtn = this.container.querySelector('#copilot-test-connection');
+        
+        if (statusSpan) {
+          statusSpan.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Testing...';
+        }
+        
+        if (testBtn) {
+          testBtn.disabled = true;
+          testBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Testing...';
+        }
+
+        // Create a temporary session for testing
+        const testSession = await this.createChatSession();
+        
+        // Send a simple test message
+        const response = await frappe.call({
+          method: 'copilot.api.chat.send_message',
+          args: {
+            session_name: testSession,
+            message: 'Hello! This is a connection test. Please respond with "Connection successful!"'
+          }
+        });
+
+        if (response.message.success) {
+          // Update status
+          if (statusSpan) {
+            statusSpan.innerHTML = '<i class="fa fa-circle text-success"></i> Connected';
+          }
+          
+          this.showNotification('Connection test successful!', 'success');
+        } else {
+          throw new Error(response.message.error || 'Connection test failed');
+        }
+
+      } catch (error) {
+        console.error('Connection test failed:', error);
+        
+        // Update status
+        const statusSpan = this.container.querySelector('#copilot-connection-status');
+        if (statusSpan) {
+          statusSpan.innerHTML = '<i class="fa fa-circle text-danger"></i> Error';
+        }
+
+        this.showNotification('Connection test failed', 'error');
+      } finally {
+        // Reset test button
+        const testBtn = this.container.querySelector('#copilot-test-connection');
+        if (testBtn) {
+          testBtn.disabled = false;
+          testBtn.innerHTML = '<i class="fa fa-plug"></i> Test Connection';
+        }
+      }
     }
 
     destroy() {

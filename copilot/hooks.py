@@ -89,6 +89,13 @@ app_include_js = [
 # before_install = "copilot.install.before_install"
 after_install = "copilot.install.after_install"
 
+# Custom commands
+# ---------------
+# Custom bench commands for the app
+commands = [
+	"copilot.commands.sync_copilot_configs"
+]
+
 # Uninstallation
 # ------------
 

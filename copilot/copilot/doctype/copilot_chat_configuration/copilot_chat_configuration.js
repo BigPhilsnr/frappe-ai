@@ -24,6 +24,25 @@ frappe.ui.form.on('Copilot Chat Configuration', {
 		}
 	},
 
+	provider: function(frm) {
+		// Update defaults based on provider selection
+		if (frm.doc.provider === 'OpenAI') {
+			if (!frm.doc.ai_model) {
+				frm.set_value('ai_model', 'gpt-4o-mini');
+			}
+			if (!frm.doc.api_endpoint) {
+				frm.set_value('api_endpoint', 'https://api.openai.com/v1/chat/completions');
+			}
+		} else if (frm.doc.provider === 'Claude AI') {
+			if (!frm.doc.claude_model) {
+				frm.set_value('claude_model', 'claude-sonnet-4-20250514');
+			}
+			if (!frm.doc.claude_api_endpoint) {
+				frm.set_value('claude_api_endpoint', 'https://api.anthropic.com/v1/messages');
+			}
+		}
+	},
+
 	system_prompt: function(frm) {
 		if (!frm.doc.system_prompt) {
 			// Set default Frappe Copilot system prompt

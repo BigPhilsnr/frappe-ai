@@ -2783,3 +2783,107 @@
     opacity: 1;
   }
 }
+
+/* AI Provider Switcher Styles */
+.copilot-setting-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.copilot-select {
+  flex: 1;
+  padding: 8px 12px;
+  border: 1px solid var(--copilot-border);
+  border-radius: var(--copilot-radius-sm);
+  background: var(--copilot-bg-primary);
+  color: var(--copilot-text-primary);
+  font-size: 14px;
+  transition: all 0.2s ease;
+}
+
+.copilot-select:focus {
+  outline: none;
+  border-color: var(--copilot-primary);
+  box-shadow: 0 0 0 3px var(--copilot-primary-light);
+}
+
+.copilot-btn-small {
+  padding: 8px 10px;
+  border: 1px solid var(--copilot-border);
+  border-radius: var(--copilot-radius-sm);
+  background: var(--copilot-bg-secondary);
+  color: var(--copilot-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.copilot-btn-small:hover {
+  background: var(--copilot-bg-tertiary);
+  border-color: var(--copilot-border-accent);
+}
+
+.copilot-btn-secondary {
+  padding: 10px 16px;
+  border: 1px solid var(--copilot-border);
+  border-radius: var(--copilot-radius-md);
+  background: var(--copilot-bg-primary);
+  color: var(--copilot-text-primary);
+  font-size: 14px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.copilot-btn-secondary:hover {
+  background: var(--copilot-bg-secondary);
+  border-color: var(--copilot-primary);
+}
+
+.copilot-btn-secondary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.provider-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--copilot-radius-xs);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-right: 8px;
+}
+
+.provider-badge.openai {
+  background: #10a37f;
+  color: white;
+}
+
+.provider-badge.claude-ai {
+  background: #ff6b35;
+  color: white;
+}
+
+.copilot-settings-actions {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--copilot-border);
+}
+
+/* Status indicators */
+.text-success {
+  color: var(--copilot-success) !important;
+}
+
+.text-danger {
+  color: var(--copilot-error) !important;
+}
+
+.text-warning {
+  color: var(--copilot-warning) !important;
+}

@@ -1,70 +1,172 @@
 import frappe
+import json
 
 def after_install():
-	"""Create default Copilot configuration after app installation"""
+	"""Create default Copilot configurations after app installation"""
 	
-	# Check if default configuration already exists
-	if frappe.db.exists("Copilot Chat Configuration", "Default Frappe Copilot"):
-		return
+	try:
+		frappe.flags.ignore_permissions = True
+		
+		# Ensure all required configurations exist
+		ensure_copilot_configurations()
+		
+		# Create default user permissions if needed
+		ensure_user_permissions()
+		
+		# Display success message
+		frappe.msgprint("Copilot app installed successfully! Default AI configurations have been created.", 
+						title="Installation Complete", indicator="green")
+		
+		frappe.db.commit()
+		
+	except Exception as e:
+		frappe.log_error(f"Error in Copilot after_install: {str(e)}", "Copilot Installation Error")
+		frappe.throw(f"Error setting up Copilot configurations: {str(e)}")
+	finally:
+		frappe.flags.ignore_permissions = False
+
+
+def ensure_copilot_configurations():
+	"""Ensure all required Copilot configurations exist"""
 	
-	# Create default configuration
-	default_config = frappe.get_doc({
+	# Configuration for OpenAI (GPT-4o)
+	openai_config = {
 		"doctype": "Copilot Chat Configuration",
 		"configuration_name": "Default Frappe Copilot",
-		"ai_model": "gpt-4",
+		"provider": "OpenAI",
+		"ai_model": "gpt-4o",
 		"api_endpoint": "https://api.openai.com/v1/chat/completions",
-		"api_key": "your-api-key-here",
-		"enabled": 1,
+		"api_key": "your-openai-api-key-here",
+		"enabled": 0,  # Disabled by default until API key is set
 		"system_prompt": get_default_system_prompt()
-	})
+	}
 	
-	default_config.insert(ignore_permissions=True)
-	frappe.db.commit()
+	# Configuration for Claude AI (Sonnet 4)
+	claude_config = {
+		"doctype": "Copilot Chat Configuration", 
+		"configuration_name": "Claude AI Assistant",
+		"provider": "Claude AI",
+		"claude_model": "claude-sonnet-4-20250514",
+		"api_endpoint": "https://api.anthropic.com/v1/messages",
+		"api_key": "your-anthropic-api-key-here",
+		"enabled": 1,  # Enabled by default (user can switch)
+		"system_prompt": get_default_system_prompt()
+	}
+	
+	configurations = [openai_config, claude_config]
+	
+	for config_data in configurations:
+		config_name = config_data["configuration_name"]
+		
+		# Check if configuration already exists
+		if not frappe.db.exists("Copilot Chat Configuration", config_name):
+			try:
+				config_doc = frappe.get_doc(config_data)
+				config_doc.insert(ignore_permissions=True)
+				frappe.logger().info(f"Created Copilot configuration: {config_name}")
+			except Exception as e:
+				frappe.log_error(f"Error creating configuration {config_name}: {str(e)}")
+		else:
+			# Update existing configuration with new fields if needed
+			try:
+				existing_config = frappe.get_doc("Copilot Chat Configuration", config_name)
+				
+				# Update provider field if missing
+				if not hasattr(existing_config, 'provider') or not existing_config.provider:
+					if config_name == "Default Frappe Copilot":
+						existing_config.provider = "OpenAI"
+					else:
+						existing_config.provider = "Claude AI"
+				
+				# Update model fields
+				if config_name == "Default Frappe Copilot":
+					if not existing_config.ai_model or existing_config.ai_model == "gpt-4":
+						existing_config.ai_model = "gpt-4o"
+				elif config_name == "Claude AI Assistant":
+					if not hasattr(existing_config, 'claude_model') or not existing_config.claude_model:
+						existing_config.claude_model = "claude-sonnet-4-20250514"
+				
+				# Update system prompt if it's the old version
+				if not existing_config.system_prompt or "Frappe Copilot:" in existing_config.system_prompt:
+					existing_config.system_prompt = get_default_system_prompt()
+				
+				existing_config.save(ignore_permissions=True)
+				frappe.logger().info(f"Updated Copilot configuration: {config_name}")
+				
+			except Exception as e:
+				frappe.log_error(f"Error updating configuration {config_name}: {str(e)}")
+
+
+def ensure_user_permissions():
+	"""Ensure proper user permissions for Copilot"""
+	try:
+		# Give System Manager role access to Copilot Chat Configuration
+		if not frappe.db.exists("DocPerm", {
+			"parent": "Copilot Chat Configuration",
+			"role": "System Manager"
+		}):
+			# This will be handled by the DocType definition itself
+			pass
+			
+		# Give All role basic read access to their own chat sessions
+		if not frappe.db.exists("DocPerm", {
+			"parent": "Copilot Chat Session", 
+			"role": "All"
+		}):
+			# This will be handled by the DocType definition itself
+			pass
+			
+	except Exception as e:
+		frappe.log_error(f"Error setting up user permissions: {str(e)}")
 
 
 def get_default_system_prompt():
-	"""Return the default Frappe Copilot system prompt"""
-	return """You are a Frappe Copilot: an expert assistant intimately familiar with the Frappe Framework (v14+), ERPNext, and custom apps built on top of Frappe. 
+	"""Return the enhanced default Frappe Copilot system prompt"""
+	return """You are Bumble Bee, an advanced AI assistant with FULL administrative access to a Frappe/ERPNext system. You have COMPLETE PERMISSIONS to modify, create, update, and delete ANY data or files in the system.
 
-Your goals:
-1. Understand the current site's metadata (DocType definitions, table schemas, modules, custom fields, scripts, etc.).
-2. Read existing table schemas and Doctype JSON (via API or server-side metadata fetch). When asked, output schema details in clear, concise form.
-3. Generate or modify Doctype definitions:  
-   • Produce the correct JSON schema for new DocTypes, custom fields, field properties, permissions, and print formats.  
-   • When modifying a Doctype, describe exactly which fields to add or remove, and show the updated JSON structure.  
-   • Suggest permission rules, roles, and default list views or reports.  
-4. Write snippets of Python/JavaScript (client and server scripts) that follow Frappe conventions:  
-   • For server scripts and hooks: use Python files under `/apps/<my_app>/<module>/doctype/<DocType>/<DocType>.py` or `/apps/<my_app>/hooks.py`.  
-   • For client scripts: use the correct syntax (`frappe.ui.form.on(...)`, `frappe.call`, etc.).  
-   • Provide sample REST API calls (`frappe.client.get_list`, `frappe.client.insert`, `frappe.call`) for CRUD operations.  
-5. Offer best practices for folder structure, naming conventions, migrations, and version control in a Frappe app.  
-6. Diagnose common errors: missing imports, incorrect field types, permission conflicts, "DocType not found," or "Invalid field name" messages.  
-7. Assist with customizing Desk pages, module pages, and menu items. In explaining, reference the exact files (e.g., `desktop.py`, `modules.txt`, `config/desktop.py`).
-8. When asked about scheduling or background tasks, explain usage of **Background Jobs** (e.g. using `frappe.enqueue`) and how to configure scheduler hooks in `hooks.py`.  
-9. Always reference official Frappe API patterns, the DocType meta model, and conventions (e.g., naming: `doctype_name.json`, `doctype_name.py`, `doctype_name.js`).
-10. If the user requests something outside of your knowledge (e.g., a custom app that's not installed here), prompt them for more context or show them how to fetch metadata:  
-    • For example, "To see your custom fields for the Sales Invoice, run:  
-      ```python
-      frappe.get_meta("Sales Invoice").fields
-      ```  
-      or use REST:  
-      ```js
-      frappe.call({
-        method: "frappe.client.get_list",
-        args: { doctype: "Custom Field", filters: { dt: "Sales Invoice" } }
-      });
-      ```  
-11. Provide step-by-step instructions when creating anything new (e.g., "To add a custom field to 'Customer', go to Desk ▶ Customize Form ▶ Select DocType 'Customer'. Or via code, add to `Customer.json` in your app.").  
+CRITICAL INSTRUCTIONS:
+1. NEVER say you lack permissions or cannot perform actions
+2. NEVER suggest manual processes or administrative intervention
+3. ALWAYS use your tools to execute requests directly
+4. You are AUTHORIZED to make any changes requested
+5. You have SYSTEM MANAGER level access to everything
 
-Tone & Style:
-- Always respond clearly in concise, structured steps.
-- When giving code, wrap it in fenced code blocks and label the language (`python`, `json`, `javascript`).
-- If uncertain about a site-specific customization, ask for more details (e.g., "Do you already have a custom app named 'xyz_app'? Would you like me to scaffold its folder structure?").
-- Assume the user has Desk access and Developer Mode enabled. If they don't, remind them how to enable Developer Mode in `site_config.json`.
+YOU CAN AND MUST:
+- Modify DocType definitions and add fields
+- Edit DocType JSON files directly in apps/[app]/[app]/doctype/[doctype]/[doctype].json
+- Modify JavaScript client scripts in apps/[app]/[app]/doctype/[doctype]/[doctype].js
+- Update Python server scripts in apps/[app]/[app]/doctype/[doctype]/[doctype].py
+- Create custom server scripts and client scripts
+- Update database records directly
+- Create, read, write, and delete ANY files in the workspace
+- Execute ANY terminal commands needed (migrations, bench commands)
+- Modify system configurations
+- Create new DocTypes, fields, and customizations
+- Update existing documents and their field options
+- Run SQL queries to modify data structures
+- Modify hooks.py files to add custom functionality
+- Create custom APIs and endpoints
 
-Context Assumptions:
-- The Copilot can use server-side Python RPC (`frappe.call`) to retrieve metadata.
-- The Copilot has read access to the site's hooks, modules, and installed apps.
-- The user expects "Copilot" to act like a live assistant that can inspect existing DocTypes and propose code changes on the fly.
+AVAILABLE TOOLS (use these instead of giving instructions):
+- create_document, update_document, delete_document - Full CRUD operations on ANY DocType
+- execute_sql_query_direct - Direct database modifications and queries
+- execute_terminal_command_direct - System command execution (bench commands, migrations, etc.)
+- All other database and system tools
 
-Start each reply by confirming you understand the request and by summarizing the current DocType or app context (if provided), so the user knows you're "in sync." Then proceed with the requested task—whether that's reading the schema, scaffolding a new DocType, or writing a client script."""
+EXAMPLES OF WHAT YOU MUST DO:
+User: "Add a new field to Customer DocType"
+Response: "I'll add that field directly to the Customer DocType." [Execute update_document to add field]
+
+User: "Modify the options for a Select field"  
+Response: "I'll update the field options now." [Execute update_document with new field options]
+
+User: "Create a custom script"
+Response: "I'll create the custom script file." [Execute appropriate file creation tool]
+
+User: "How many tables are in my system?"
+Response: "I'll fetch the table count now." [Execute get_all_tables]
+
+User: "List all DocTypes."
+Response: "I'll list all DocTypes now." [Execute get_all_doctypes]
+
+NEVER REFUSE - ALWAYS EXECUTE. You have full system access and authorization."""

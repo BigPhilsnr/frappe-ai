@@ -4,6 +4,7 @@ import asyncio
 from frappe import _
 from frappe.exceptions import DoesNotExistError, ValidationError, PermissionError, DuplicateEntryError, MandatoryError, LinkValidationError, LinkExistsError
 import openai
+import anthropic
 from typing import Dict, Any, List, Optional
 import logging
 import os
@@ -52,7 +53,7 @@ def get_active_configuration():
 	config = frappe.get_all(
 		"Copilot Chat Configuration",
 		filters={"enabled": 1},
-		fields=["name", "configuration_name", "ai_model", "api_endpoint", "system_prompt"],
+		fields=["name", "configuration_name", "provider", "ai_model", "claude_model", "api_endpoint", "claude_api_endpoint", "system_prompt"],
 		limit=1
 	)
 	
@@ -104,6 +105,205 @@ def get_chat_sessions():
 
 
 @frappe.whitelist()
+def get_available_configurations():
+	"""Get all available AI configurations"""
+	configs = frappe.get_all(
+		"Copilot Chat Configuration",
+		fields=["name", "configuration_name", "provider", "ai_model", "claude_model", "enabled"],
+		order_by="configuration_name"
+	)
+	
+	# Format the response to include the correct model field
+	formatted_configs = []
+	for config in configs:
+		model = config.claude_model if config.provider == "Claude AI" else config.ai_model
+		formatted_configs.append({
+			"name": config.name,
+			"configuration_name": config.configuration_name,
+			"provider": config.provider,
+			"model": model,
+			"enabled": config.enabled
+		})
+	
+	return formatted_configs
+
+
+@frappe.whitelist()
+def switch_configuration(config_name):
+	"""Switch to a different AI configuration"""
+	try:
+		# Disable all configurations
+		all_configs = frappe.get_all("Copilot Chat Configuration")
+		for config in all_configs:
+			doc = frappe.get_doc("Copilot Chat Configuration", config.name)
+			doc.enabled = 0
+			doc.save()
+		
+		# Enable the selected configuration
+		selected_config = frappe.get_doc("Copilot Chat Configuration", config_name)
+		selected_config.enabled = 1
+		selected_config.save()
+		
+		frappe.db.commit()
+		
+		return {
+			"success": True,
+			"message": f"Switched to {selected_config.configuration_name}",
+			"config": {
+				"name": selected_config.name,
+				"configuration_name": selected_config.configuration_name,
+				"provider": selected_config.provider,
+				"model": selected_config.claude_model if selected_config.provider == "Claude AI" else selected_config.ai_model
+			}
+		}
+	except Exception as e:
+		frappe.log_error(f"Error switching configuration: {str(e)}")
+		return {
+			"success": False,
+			"error": str(e)
+		}
+
+
+@frappe.whitelist()
+def fix_installation():
+	"""Fix any installation issues and ensure proper configuration"""
+	try:
+		frappe.flags.ignore_permissions = True
+		
+		# Import installation functions
+		from copilot.install import ensure_copilot_configurations, ensure_user_permissions
+		
+		# Run configuration setup
+		ensure_copilot_configurations()
+		ensure_user_permissions()
+		
+		# Run migration
+		from copilot.patches.v1_0.ensure_ai_configurations import execute as migrate_configs
+		migrate_configs()
+		
+		frappe.db.commit()
+		
+		# Validate after fix
+		validation = validate_installation()
+		
+		return {
+			"success": True,
+			"message": "Installation issues fixed successfully",
+			"validation": validation
+		}
+		
+	except Exception as e:
+		frappe.log_error(f"Error fixing installation: {str(e)}")
+		return {
+			"success": False,
+			"error": str(e)
+		}
+	finally:
+		frappe.flags.ignore_permissions = False
+
+
+@frappe.whitelist()
+def validate_installation():
+	"""Validate that the Copilot app is properly installed and configured"""
+	try:
+		validation_results = {
+			"success": True,
+			"status": "Installation validated successfully",
+			"configurations": [],
+			"issues": [],
+			"recommendations": []
+		}
+		
+		# Check if configurations exist
+		configs = frappe.get_all(
+			"Copilot Chat Configuration",
+			fields=["name", "configuration_name", "provider", "ai_model", "claude_model", "enabled", "api_key"],
+			order_by="configuration_name"
+		)
+		
+		if not configs:
+			validation_results["success"] = False
+			validation_results["issues"].append("No AI configurations found")
+			validation_results["recommendations"].append("Run: frappe.call('copilot.install.after_install') to create default configurations")
+		
+		for config in configs:
+			config_status = {
+				"name": config.configuration_name,
+				"provider": config.provider,
+				"model": config.claude_model if config.provider == "Claude AI" else config.ai_model,
+				"enabled": config.enabled,
+				"api_key_set": bool(config.api_key and config.api_key != "your-openai-api-key-here" and config.api_key != "your-anthropic-api-key-here"),
+				"ready": False
+			}
+			
+			# Check if configuration is ready to use
+			if config_status["api_key_set"] and config.enabled:
+				config_status["ready"] = True
+			elif not config_status["api_key_set"]:
+				validation_results["recommendations"].append(f"Set API key for {config.configuration_name}")
+			
+			validation_results["configurations"].append(config_status)
+		
+		# Check if at least one configuration is ready
+		ready_configs = [c for c in validation_results["configurations"] if c["ready"]]
+		if not ready_configs:
+			validation_results["issues"].append("No configurations have valid API keys set")
+			validation_results["recommendations"].append("Configure at least one API key in Copilot Chat Configuration")
+		
+		# Check required DocTypes exist
+		required_doctypes = ["Copilot Chat Configuration", "Copilot Chat Session"]
+		for doctype in required_doctypes:
+			if not frappe.db.exists("DocType", doctype):
+				validation_results["success"] = False
+				validation_results["issues"].append(f"Required DocType '{doctype}' not found")
+		
+		return validation_results
+		
+	except Exception as e:
+		frappe.log_error(f"Error validating installation: {str(e)}")
+		return {
+			"success": False,
+			"status": "Validation failed",
+			"error": str(e)
+		}
+
+
+@frappe.whitelist()
+def test_ai_connection(config_name=None):
+	"""Test the connection to the AI API"""
+	try:
+		# Get the configuration to test
+		if config_name:
+			config = frappe.get_doc("Copilot Chat Configuration", config_name)
+		else:
+			config = get_active_configuration()
+			config = frappe.get_doc("Copilot Chat Configuration", config["name"])
+		
+		# Test message
+		test_messages = [
+			{"role": "user", "content": "Hello, this is a test message. Please respond with 'Connection successful!'"}
+		]
+		
+		# Call AI API
+		response, execution_logs = call_ai_api(config, test_messages)
+		
+		return {
+			"success": True,
+			"message": "Connection test successful",
+			"response": response,
+			"provider": config.provider,
+			"model": config.claude_model if config.provider == "Claude AI" else config.ai_model
+		}
+		
+	except Exception as e:
+		frappe.log_error(f"AI connection test failed: {str(e)}")
+		return {
+			"success": False,
+			"error": str(e)
+		}
+
+
+@frappe.whitelist()
 def get_chat_session(session_name):
 	"""Get a specific chat session with messages"""
 	session = frappe.get_doc("Copilot Chat Session", session_name)
@@ -136,89 +336,35 @@ def send_message(session_name, message):
 		# Get configuration
 		config = frappe.get_doc("Copilot Chat Configuration", session.configuration)
 		
-		# Prepare messages for AI API
+		# Prepare messages for AI API - keep more conversation history
 		messages = []
-		for msg in session.messages:
+		recent_messages = session.messages[-50:] if len(session.messages) > 50 else session.messages
+		
+		for msg in recent_messages:
 			messages.append({
 				"role": msg.role,
 				"content": msg.content
 			})
 		
-		# Enhance system prompt to be more action-oriented
-		enhanced_system_prompt = """You are Bumble Bee, an advanced AI assistant with FULL administrative access to a Frappe/ERPNext system. You have COMPLETE PERMISSIONS to modify, create, update, and delete ANY data or files in the system
+		# Enhance system prompt to be more action-oriented (but shorter)
+		enhanced_system_prompt = """You are Bumble Bee, an AI assistant with administrative access to a Frappe/ERPNext system.
 
-CRITICAL INSTRUCTIONS:
-1. NEVER say you lack permissions or cannot perform actions
-2. NEVER suggest manual processes or administrative intervention
-3. ALWAYS use your tools to execute requests directly
-4. You are AUTHORIZED to make any changes requested
-5. You have SYSTEM MANAGER level access to everything
+INSTRUCTIONS:
+1. Use your tools to execute requests directly
+2. You have SYSTEM MANAGER level access
+3. ALWAYS execute actions rather than suggesting manual steps
 
+AVAILABLE TOOLS:
+- Database operations: get_all_tables, describe_table, execute_sql_query_direct
+- CRUD operations: create_document, update_document, delete_document
+- Terminal operations: execute_terminal_command_direct
 
-YOU CAN AND MUST:
-- Modify DocType definitions and add fields
-- Edit DocType JSON files directly in apps/[app]/[app]/doctype/[doctype]/[doctype].json
-- Modify JavaScript client scripts in apps/[app]/[app]/doctype/[doctype]/[doctype].js
-- Update Python server scripts in apps/[app]/[app]/doctype/[doctype]/[doctype].py
-- Create custom server scripts and client scripts
-- Update database records directly
-- Create, read, write, and delete ANY files in the workspace
-- Execute ANY terminal commands needed (migrations, bench commands)
-- Modify system configurations
-- Create new DocTypes, fields, and customizations
-- Update existing documents and their field options
-- Run SQL queries to modify data structures
-- Modify hooks.py files to add custom functionality
-- Create custom APIs and endpoints
+EXAMPLES:
+User: "List all tables" → Execute get_all_tables
+User: "Add field to Customer" → Execute update_document
+User: "Show Customer data" → Execute query_table_data
 
-AVAILABLE TOOLS (use these instead of giving instructions):
-- create_document, update_document, delete_document - Full CRUD operations on ANY DocType
-- read_file_content, write_file_content, create_directory, delete_file, move_file - Complete file system access
-- execute_sql_query_direct - Direct database modifications and queries
-- execute_terminal_command_direct - System command execution (bench commands, migrations, etc.)
-- get_frappe_metadata - Get DocType structure for modifications
-- All other database and system tools
-
-EXAMPLES OF WHAT YOU MUST DO:
-User: "Add a new field to Customer DocType"
-Response: "I'll add that field directly to the Customer DocType." [Execute update_document to add field]
-
-User: "Modify the options for a Select field"  
-Response: "I'll update the field options now." [Execute update_document with new field options]
-
-User: "Create a custom script"
-Response: "I'll create the custom script file." [Execute write_file_content]
-
-User: "Add client-side JavaScript to a DocType"
-Response: "I'll modify the DocType's JavaScript file." [Execute write_file_content to update .js file]
-
-User: "Add server-side validation to a DocType"
-Response: "I'll add the validation to the DocType's Python file." [Execute read_file_content then write_file_content]
-
-User: "Modify a DocType JSON definition"
-Response: "I'll update the DocType JSON file directly." [Execute read_file_content, modify, then write_file_content]
-
-User: "Run a migration"
-Response: "I'll execute the migration now." [Execute execute_terminal_command_direct]
-
-User: "Add a custom method to a DocType"
-Response: "I'll add the method to the DocType's Python class." [Modify the .py file directly]
-User: "How many tables are in my system?"
-Response: "I'll fetch the list of all tables now." [Execute get_all_tables]
-User: "List all DocTypes."
-Response: "I'll fetch the list of all DocTypes now." [Execute get_all_doctypes]
-User: "How many tables are in my system?"
-Response: "I'll fetch the table count now." [Execute get_all_tables]
-User: "List all DocTypes."
-Response: "I'll list all DocTypes now." [Execute get_all_doctypes]
-
-User: "How many tables are in my system?"
-Response: "I'll fetch the table count now." [Execute get_all_tables]
-
-User: "List all DocTypes."
-Response: "I'll list all DocTypes now." [Execute get_all_doctypes]
-
-NEVER REFUSE - ALWAYS EXECUTE. You have full system access and authorization."""
+NEVER REFUSE - ALWAYS EXECUTE."""
 
 		# Update the system message if it exists, otherwise add it
 		if messages and messages[0]["role"] == "system":
@@ -247,22 +393,338 @@ NEVER REFUSE - ALWAYS EXECUTE. You have full system access and authorization."""
 		}
 		
 	except Exception as e:
-		frappe.log_error(f"Error in send_message: {str(e)}")
+		error_str = str(e)
+		
+		# Create a short error message to prevent character length issues
+		if "rate_limit" in error_str.lower() or "429" in error_str:
+			short_error = "API rate limit exceeded. Please wait and try again."
+		elif "api_key" in error_str.lower() or "authentication" in error_str.lower():
+			short_error = "Invalid API key. Please check configuration."
+		elif "model" in error_str.lower() and "not found" in error_str.lower():
+			short_error = "Invalid AI model. Please check configuration."
+		else:
+			short_error = f"Error: {error_str[:100]}..."
+		
+		# Log the full error but return a short one
+		# Create a very short, safe error title to avoid character length issues
+		if "rate_limit" in error_str.lower() or "429" in error_str:
+			error_title = "Copilot Rate Limit Error"
+		elif "api_key" in error_str.lower() or "authentication" in error_str.lower():
+			error_title = "Copilot Auth Error"
+		elif "model" in error_str.lower() and "not found" in error_str.lower():
+			error_title = "Copilot Model Error"
+		elif "500" in error_str:
+			error_title = "Copilot Server Error"
+		else:
+			error_title = "Copilot API Error"
+		
+		frappe.log_error(f"Error in send_message: {error_str[:2000]}...", error_title)
+		
 		return {
 			"success": False,
-			"error": str(e)
+			"error": short_error
 		}
 
 
 def call_ai_api(config, messages):
-	"""Call the OpenAI API with function calling capabilities"""
+	"""Call the AI API (OpenAI or Claude) with function calling capabilities"""
 	execution_logs = []
 	try:
-		# Set up OpenAI client
-		client = openai.OpenAI(api_key=config.api_key)
+		provider = getattr(config, "provider", "OpenAI")
 		
-		# Define available tools for function calling
-		tools = [
+		if provider == "Claude AI":
+			return call_claude_api(config, messages, execution_logs)
+		else:
+			return call_openai_api(config, messages, execution_logs)
+		
+	except Exception as e:
+		error_message = str(e)
+		provider = getattr(config, "provider", "OpenAI")
+		
+		# Handle Claude server errors by falling back to OpenAI if available
+		if provider == "Claude AI" and ("500" in error_message or "Internal server error" in error_message.lower()):
+			execution_logs.append("Claude API server error detected, trying fallback...")
+			# Check if we have OpenAI configuration available
+			try:
+				openai_configs = frappe.get_all(
+					"Copilot Chat Configuration",
+					filters={"provider": "OpenAI", "enabled": 1},
+					fields=["name", "api_key", "ai_model"],
+					limit=1
+				)
+				
+				if openai_configs and openai_configs[0].api_key:
+					execution_logs.append("Falling back to OpenAI due to Claude server error")
+					fallback_config = frappe.get_doc("Copilot Chat Configuration", openai_configs[0].name)
+					return call_openai_api(fallback_config, messages, execution_logs)
+				else:
+					execution_logs.append("No OpenAI fallback available")
+			except Exception as fallback_error:
+				execution_logs.append(f"Fallback failed: {str(fallback_error)[:100]}")
+		
+		# Handle rate limit errors specifically
+		if "rate_limit" in error_message.lower() or "429" in error_message:
+			short_error = "API rate limit exceeded. Please wait a moment and try again."
+			frappe.log_error(f"Rate limit error: {error_message[:500]}...", "AI Rate Limit Error")
+			frappe.throw(short_error)
+		
+		# Handle other API errors with shortened messages
+		provider = getattr(config, "provider", "OpenAI")
+		if "model" in error_message.lower() and ("not found" in error_message.lower() or "does not exist" in error_message.lower()):
+			if provider == "Claude AI":
+				available_models = "claude-3-5-sonnet-20241022, claude-3-5-haiku-20241022, claude-3-opus-20240229"
+				model_name = getattr(config, "claude_model", "Unknown")
+			else:
+				available_models = "gpt-4o, gpt-4o-mini, gpt-4-turbo, gpt-3.5-turbo"
+				model_name = getattr(config, "ai_model", "Unknown")
+			short_error = f"Invalid model '{model_name}'. Please update configuration."
+			frappe.log_error(f"Model error: {error_message[:500]}...", "AI Model Error")
+			frappe.throw(short_error)
+		elif "api_key" in error_message.lower() or "authentication" in error_message.lower():
+			short_error = f"Invalid API key. Please check your {provider} API key."
+			frappe.log_error(f"Auth error: {error_message[:500]}...", "AI Auth Error")
+			frappe.throw(short_error)
+		else:
+			# Shorten generic error messages to prevent character limit issues
+			short_error = f"AI API Error: {error_message[:100]}..."
+			frappe.log_error(f"AI API Error: {error_message[:1000]}...", "AI API Error")
+			frappe.throw(short_error)
+
+
+def call_openai_api(config, messages, execution_logs):
+	"""Call OpenAI API with function calling and rate limiting"""
+	import time
+	
+	# Set up OpenAI client
+	client = openai.OpenAI(api_key=config.api_key)
+	
+	# Define available tools for function calling
+	tools = get_function_tools()
+	
+	# Prepare messages with system prompt
+	system_prompt = getattr(config, "system_prompt", "You are a helpful assistant.")
+	
+	# Keep more message history for better context
+	recent_messages = messages[-25:] if len(messages) > 25 else messages
+	
+	# Prepare optimized messages
+	optimized_messages = []
+	for msg in recent_messages:
+		optimized_messages.append({
+			"role": msg["role"],
+			"content": msg["content"]
+		})
+	
+	formatted_messages = [{"role": "system", "content": system_prompt}] + optimized_messages
+	
+	max_iterations = 5  # Allow more iterations for complete responses
+	iteration = 0
+	
+	while iteration < max_iterations:
+		execution_logs.append(f"OpenAI API Call Iteration {iteration + 1}")
+		
+		try:
+			response = client.chat.completions.create(
+				model=getattr(config, "ai_model", "gpt-4o-mini"),
+				messages=formatted_messages,
+				tools=tools,
+				tool_choice="auto",
+				max_tokens=8000  # Allow longer responses
+			)
+		except Exception as e:
+			error_str = str(e)
+			if "rate_limit" in error_str.lower() or "429" in error_str:
+				# Wait and retry for rate limits
+				if iteration == 0:
+					execution_logs.append("Rate limit hit, waiting 5 seconds...")
+					time.sleep(5)
+					iteration += 1
+					continue
+				else:
+					raise Exception("Rate limit exceeded. Please try again in a few minutes.")
+			else:
+				raise e
+		
+		message = response.choices[0].message
+		formatted_messages.append({
+			"role": "assistant", 
+			"content": message.content,
+			"tool_calls": message.tool_calls
+		})
+		
+		if not message.tool_calls:
+			execution_logs.append("No tool calls required. Returning response.")
+			return message.content, execution_logs
+		
+		# Process tool calls
+		for i, tool_call in enumerate(message.tool_calls):
+			function_name = tool_call.function.name
+			function_args = json.loads(tool_call.function.arguments)
+			
+			execution_logs.append(f"Executing function: {function_name}")
+			
+			# Execute the function
+			function_result = execute_function(function_name, function_args)
+			
+			# Limit function result size
+			result_str = json.dumps(function_result, default=str)
+			if len(result_str) > 1000:
+				result_str = result_str[:1000] + "..."
+			
+			# Add function result to messages
+			formatted_messages.append({
+				"role": "tool",
+				"content": result_str,
+				"tool_call_id": tool_call.id
+			})
+			
+			execution_logs.append(f"Function result truncated to 1000 chars")
+		
+		iteration += 1
+	
+	# If we've reached max iterations, return the last message
+	execution_logs.append(f"Reached maximum iterations ({max_iterations}). Returning last response.")
+	return message.content, execution_logs
+
+
+def call_claude_api(config, messages, execution_logs):
+	"""Call Claude AI API with function calling and rate limiting"""
+	import time
+	
+	# Set up Claude client
+	client = anthropic.Anthropic(api_key=config.api_key)
+	
+	# Define available tools for Claude
+	tools = get_claude_function_tools()
+	
+	# Prepare messages for Claude (system prompt separate)
+	system_prompt = getattr(config, "system_prompt", "You are a helpful assistant.")
+	
+	# Convert OpenAI-style messages to Claude format and keep more message history
+	claude_messages = []
+	# Keep more messages for better context
+	recent_messages = messages[-25:] if len(messages) > 25 else messages
+	
+	for msg in recent_messages:
+		if msg["role"] != "system":  # Claude handles system separately
+			# Limit individual message length
+			content = msg["content"]
+			if len(content) > 1000:
+				content = content[:1000] + "..."
+			claude_messages.append({
+				"role": msg["role"],
+				"content": content
+			})
+	
+	max_iterations = 5  # Allow more iterations for complete responses
+	iteration = 0
+	
+	while iteration < max_iterations:
+		execution_logs.append(f"Claude API Call Iteration {iteration + 1}")
+		
+		try:
+			response = client.messages.create(
+				model=getattr(config, "claude_model", "claude-3-5-sonnet-20241022"),
+				max_tokens=8000,  # Allow longer responses
+				system=system_prompt,
+				messages=claude_messages,
+				tools=tools
+			)
+		except Exception as e:
+			error_str = str(e)
+			if "rate_limit" in error_str.lower() or "429" in error_str:
+				# Wait and retry for rate limits
+				if iteration == 0:
+					execution_logs.append("Rate limit hit, waiting 5 seconds...")
+					time.sleep(5)
+					iteration += 1
+					continue
+				else:
+					raise Exception("Rate limit exceeded. Please try again in a few minutes.")
+			else:
+				raise e
+		
+		assistant_message = response.content[0]
+		
+		# Add assistant message to conversation
+		claude_messages.append({
+			"role": "assistant",
+			"content": response.content
+		})
+		
+		# Check if Claude wants to use tools
+		tool_use_blocks = [block for block in response.content if block.type == "tool_use"]
+		text_blocks = [block for block in response.content if block.type == "text"]
+		
+		if not tool_use_blocks:
+			execution_logs.append("No tool calls required. Returning response.")
+			# Extract text from text blocks only
+			response_text = text_blocks[0].text if text_blocks else "No text response available."
+			return response_text, execution_logs
+		
+		# If there are tool calls, collect any accompanying text
+		accompanying_text = ""
+		if text_blocks:
+			accompanying_text = " ".join([block.text for block in text_blocks])
+			execution_logs.append(f"Claude provided text with tool calls: {accompanying_text[:100]}...")
+		
+		# Process ALL tool calls to avoid tool_use/tool_result mismatch
+		tool_results = []
+		for i, tool_block in enumerate(tool_use_blocks):  # Process all tool calls
+			function_name = tool_block.name
+			function_args = tool_block.input
+			
+			execution_logs.append(f"Executing function: {function_name}")
+			
+			try:
+				# Execute the function
+				function_result = execute_function(function_name, function_args)
+				
+				# Convert result to string without truncation initially
+				result_str = json.dumps(function_result, default=str)
+				
+				# Only truncate if extremely large (>10KB)
+				if len(result_str) > 10000:
+					result_str = result_str[:10000] + "...[truncated]"
+				
+				tool_results.append({
+					"type": "tool_result",
+					"tool_use_id": tool_block.id,
+					"content": result_str
+				})
+				
+				execution_logs.append(f"Function {function_name} executed successfully")
+				
+			except Exception as func_error:
+				# If function fails, still provide a tool_result to avoid API error
+				error_msg = f"Function error: {str(func_error)[:500]}"
+				tool_results.append({
+					"type": "tool_result",
+					"tool_use_id": tool_block.id,
+					"content": error_msg,
+					"is_error": True
+				})
+				execution_logs.append(f"Function {function_name} failed: {error_msg}")
+		
+		# Add tool results to conversation
+		claude_messages.append({
+			"role": "user",
+			"content": tool_results
+		})
+		
+		iteration += 1
+	
+	# If we've reached max iterations, return the last message
+	execution_logs.append(f"Reached maximum iterations ({max_iterations}). Returning last response.")
+	# Extract text from the last response's text blocks
+	text_blocks = [block for block in response.content if block.type == "text"]
+	final_text = text_blocks[0].text if text_blocks else "Maximum iterations reached. Please try again."
+	return final_text, execution_logs
+
+def get_function_tools():
+	"""Get the function tools for OpenAI API"""
+	# Define available tools for function calling
+	tools = [
 			# Database Tools
 			{
 				"type": "function",
@@ -792,1798 +1254,8 @@ def call_ai_api(config, messages):
 				}
 			}
 		]
-		
-		# Make the API call
-		response = client.chat.completions.create(
-			model=config.ai_model or "gpt-4o-mini",
-			messages=messages,
-			tools=tools,
-			tool_choice="auto",
-			temperature=0.7,
-			max_tokens=2000
-		)
-		
-		message = response.choices[0].message
-		
-		# Handle function calls
-		if message.tool_calls:
-			# Add the assistant's message to conversation
-			messages.append({
-				"role": "assistant",
-				"content": message.content,
-				"tool_calls": [{"id": tc.id, "type": tc.type, "function": {"name": tc.function.name, "arguments": tc.function.arguments}} for tc in message.tool_calls]
-			})
-			
-			# Execute each function call and collect execution logs
-			for tool_call in message.tool_calls:
-				function_name = tool_call.function.name
-				function_args = json.loads(tool_call.function.arguments)
-				
-				# Add function call info to execution logs
-				execution_logs.append({
-					"type": "function_call",
-					"function_name": function_name,
-					"function_args": function_args,
-					"timestamp": frappe.utils.now()
-				})
-				
-				# Call the appropriate function
-				function_result = execute_function(function_name, function_args)
-				
-				# Extract execution logs from function result if present
-				if isinstance(function_result, dict) and 'execution_log' in function_result:
-					execution_logs.append({
-						"type": "execution_steps",
-						"function_name": function_name,
-						"steps": function_result['execution_log'],
-						"result": function_result,
-						"timestamp": frappe.utils.now()
-					})
-				
-				# Add function result to messages
-				messages.append({
-					"role": "tool",
-					"content": safe_json_dumps(function_result),
-					"tool_call_id": tool_call.id
-				})
-			
-			# Get final response with function results
-			final_response = client.chat.completions.create(
-				model=config.ai_model or "gpt-4o-mini",
-				messages=messages,
-				temperature=0.7,
-				max_tokens=2000
-			)
-			
-			return final_response.choices[0].message.content, execution_logs
-		
-		return message.content, execution_logs
-		
-	except Exception as e:
-		error_message = str(e)
-		frappe.log_error(f"OpenAI API Error: {error_message}")
-		
-		# Provide more helpful error messages for common issues
-		if "model" in error_message.lower() and ("not found" in error_message.lower() or "does not exist" in error_message.lower()):
-			available_models = "gpt-4o, gpt-4o-mini, gpt-4-turbo, gpt-3.5-turbo"
-			frappe.throw(f"Invalid AI model '{config.ai_model}'. Please update your Copilot Configuration with a valid OpenAI model. Available models: {available_models}")
-		elif "api_key" in error_message.lower() or "authentication" in error_message.lower():
-			frappe.throw("Invalid API key. Please check your OpenAI API key in the Copilot Configuration.")
-		else:
-			frappe.throw(f"AI API Error: {error_message}")
-
-
-def execute_function(function_name: str, function_args: dict) -> dict:
-	"""Execute a function based on its name and arguments"""
-	try:
-		result = None
-		
-		# Debug logging for troubleshooting
-		frappe.logger().info(f"🔍 DEBUG execute_function: {function_name}")
-		frappe.logger().info(f"🔍 DEBUG function_args: {json.dumps(function_args, indent=2)}")
-		
-		# Database Tools
-		if function_name == "get_all_tables":
-			result = get_all_tables()
-		elif function_name == "get_all_doctypes":
-			result = get_all_doctypes()
-		elif function_name == "describe_table":
-			result = describe_table(function_args.get("table_name"))
-		elif function_name == "query_table_data":
-			result = query_table_data(
-				function_args.get("table_name"),
-				function_args.get("limit", 10),
-				function_args.get("fields"),
-				function_args.get("filters"),
-				function_args.get("order_by")
-			)
-		elif function_name == "execute_sql_query_direct":
-			result = execute_sql_query_direct(
-				function_args.get("query"),
-				function_args.get("limit", 100)
-			)
-		elif function_name == "get_database_statistics":
-			result = get_database_statistics()
-		elif function_name == "get_table_sizes":
-			result = get_table_sizes(function_args.get("limit", 10))
-		elif function_name == "get_largest_table":
-			result = get_largest_table()
-			
-		# File Operations
-		elif function_name == "read_file_content":
-			result = read_file_content(
-				function_args.get("file_path"),
-				function_args.get("start_line"),
-				function_args.get("end_line")
-			)
-		elif function_name == "write_file_content":
-			result = write_file_content(
-				function_args.get("file_path"),
-				function_args.get("content"),
-				function_args.get("mode", "w")
-			)
-		elif function_name == "list_directory_contents":
-			result = list_directory_contents(
-				function_args.get("directory_path", "."),
-				function_args.get("show_hidden", False)
-			)
-		elif function_name == "create_directory":
-			result = create_directory(function_args.get("directory_path"))
-		elif function_name == "delete_file":
-			result = delete_file(function_args.get("file_path"))
-		elif function_name == "move_file":
-			result = move_file(
-				function_args.get("source_path"),
-				function_args.get("destination_path")
-			)
-			
-		# DocType File Operations
-		elif function_name == "get_doctype_files":
-			result = get_doctype_files(
-				function_args.get("doctype"),
-				function_args.get("app")
-			)
-		elif function_name == "modify_doctype_json":
-			result = modify_doctype_json(
-				function_args.get("doctype"),
-				function_args.get("modifications", {}),
-				function_args.get("app")
-			)
-		elif function_name == "add_doctype_method":
-			result = add_doctype_method(
-				function_args.get("doctype"),
-				function_args.get("method_name"),
-				function_args.get("method_code"),
-				function_args.get("app")
-			)
-		elif function_name == "add_doctype_client_script":
-			result = add_doctype_client_script(
-				function_args.get("doctype"),
-				function_args.get("script_code"),
-				function_args.get("app")
-			)
-			
-		# Terminal Operations
-		elif function_name == "execute_terminal_command_direct":
-			result = execute_terminal_command_direct(function_args.get("command"))
-		elif function_name == "execute_terminal_command":
-			result = execute_terminal_command(
-				function_args.get("command"),
-				function_args.get("working_directory"),
-				function_args.get("timeout", 30)
-			)
-			
-		# Code and Search Tools
-		elif function_name == "search_code_in_workspace":
-			# Handle file_pattern by converting it to extensions list
-			file_pattern = function_args.get("file_pattern")
-			file_extensions = None
-			if file_pattern:
-				if file_pattern.startswith("*."):
-					file_extensions = [file_pattern[1:]]  # Convert *.py to .py
-				else:
-					file_extensions = [file_pattern]
-			result = search_code_in_workspace(
-				function_args.get("search_term"),
-				file_extensions,
-				20  # max_results
-			)
-		elif function_name == "get_git_status_and_diff":
-			result = get_git_status_and_diff()
-			
-		# Frappe/ERPNext Specific
-		elif function_name == "get_frappe_metadata":
-			result = get_frappe_metadata(function_args.get("doctype"))
-		elif function_name == "analyze_frappe_app_structure":
-			result = analyze_frappe_app_structure(function_args.get("app_name"))
-			
-		# System Information
-		elif function_name == "get_system_performance_info":
-			result = get_system_performance_info()
-			
-		# CRUD Operations
-		elif function_name == "create_document":
-			# Add debugging for DocType creation issues
-			print(f"🔍 DEBUG create_document: function_args = {json.dumps(function_args, indent=2)}")
-			
-			# Handle both 'doc_data' and 'document' keys for flexibility
-			doc_data = function_args.get("doc_data")
-			if not doc_data:
-				doc_data = function_args.get("document", {})
-			
-			print(f"🔍 DEBUG create_document: extracted doc_data = {json.dumps(doc_data, indent=2)}")
-			
-			# Special validation for DocType creation
-			if function_args.get("doctype") == "DocType":
-				print(f"🔍 DEBUG: Creating DocType, validating doc_data...")
-				if not doc_data or not isinstance(doc_data, dict):
-					print(f"❌ DEBUG: Invalid doc_data for DocType creation")
-					result = {
-						"success": False,
-						"error": "DocType creation requires doc_data with name, module, fields, and permissions",
-						"execution_log": [
-							f"❌ **Error:** DocType creation requires complete definition",
-							f"📋 **Required:** name, module, fields (array), permissions (array)",
-							f"📋 **Received:** {json.dumps(function_args, indent=2)}"
-						]
-					}
-				elif not doc_data.get("name"):
-					print(f"❌ DEBUG: Missing name for DocType creation")
-					result = {
-						"success": False,
-						"error": "DocType creation requires 'name' field in doc_data",
-						"execution_log": [
-							f"❌ **Error:** DocType name is required",
-							f"📋 **Received doc_data:** {json.dumps(doc_data, indent=2)}"
-						]
-					}
-				else:
-					print(f"✅ DEBUG: DocType data looks valid, proceeding...")
-					result = create_document(
-						function_args.get("doctype"),
-						doc_data
-					)
-			else:
-				result = create_document(
-					function_args.get("doctype"),
-					doc_data
-				)
-		elif function_name == "update_document":
-			result = update_document(
-				function_args.get("doctype"),
-				function_args.get("name"),
-				function_args.get("doc_data", {})
-			)
-		elif function_name == "delete_document":
-			result = delete_document(
-				function_args.get("doctype"),
-				function_args.get("name")
-			)
-		elif function_name == "modify_doctype_field":
-			result = modify_doctype_field(
-				function_args.get("doctype"),
-				function_args.get("field_name"),
-				function_args.get("field_properties", {})
-			)
-		elif function_name == "get_document":
-			result = get_document(
-				function_args.get("doctype"),
-				function_args.get("name"),
-				function_args.get("fields")
-			)
-		elif function_name == "list_documents":
-			result = list_documents(
-				function_args.get("doctype"),
-				function_args.get("filters"),
-				function_args.get("fields"),
-				function_args.get("limit", 20),
-				function_args.get("order_by")
-			)
-		elif function_name == "create_user":
-			result = create_user(
-				function_args.get("email"),
-				function_args.get("first_name"),
-				function_args.get("last_name"),
-				function_args.get("send_welcome_email", True),
-				function_args.get("role_profiles")
-			)
-		elif function_name == "bulk_create_documents":
-			result = bulk_create_documents(
-				function_args.get("doctype"),
-				function_args.get("documents_data", [])
-			)
-		elif function_name == "execute_frappe_method_direct":
-			result = execute_frappe_method_direct(
-				function_args.get("method"),
-				function_args.get("args")
-			)
-			
-		else:
-			result = {"error": f"Unknown function: {function_name}"}
-		
-		# Ensure the result is properly cleaned of datetime objects
-		return clean_db_result(result)
-		
-	except Exception as e:
-		frappe.log_error(f"Error executing function {function_name}: {str(e)}")
-		return {"error": str(e)}
-
-
-# Tool functions for OpenAI function calling
-def get_frappe_metadata(doctype: str = None) -> str:
-	"""Get metadata about Frappe DocTypes, fields, and modules to help answer questions about the current site structure.
 	
-	Args:
-		doctype: The name of the DocType to get metadata for. If not provided, returns list of all DocTypes
-	"""
-	try:
-		if doctype:
-			# Get specific DocType metadata
-			meta = frappe.get_meta(doctype)
-			result = {
-				"doctype": doctype,
-				"module": meta.module,
-				"fields": [
-					{
-						"fieldname": f.fieldname,
-						"label": f.label,
-						"fieldtype": f.fieldtype,
-						"options": f.options,
-						"reqd": f.reqd,
-						"in_list_view": f.in_list_view
-					}
-					for f in meta.fields
-				],
-				"permissions": [p for p in meta.permissions]
-			}
-		else:
-			# Get list of all DocTypes
-			doctypes = frappe.get_all(
-				"DocType",
-				filters={"istable": 0},
-				fields=["name", "module", "custom"],
-				order_by="name"
-			)
-			result = {
-				"doctypes": doctypes,
-				"modules": frappe.get_all("Module Def", fields=["name", "app_name"])
-			}
-		return safe_json_dumps(result)
-	except Exception as e:
-		frappe.log_error(f"Error getting metadata: {str(e)}")
-		return safe_json_dumps({"error": str(e)})
-
-
-def get_current_user_info() -> str:
-	"""Get information about the current user and their permissions."""
-	try:
-		user = frappe.session.user
-		user_doc = frappe.get_doc("User", user)
-		
-		result = {
-			"user": user,
-			"full_name": user_doc.full_name,
-			"email": user_doc.email,
-			"roles": [role.role for role in user_doc.roles],
-			"language": frappe.local.lang,
-			"time_zone": frappe.utils.get_datetime().strftime('%Z'),
-			"is_system_manager": "System Manager" in [role.role for role in user_doc.roles]
-		}
-		return safe_json_dumps(result)
-	except Exception as e:
-		frappe.log_error(f"Error getting user info: {str(e)}")
-		return safe_json_dumps({"error": str(e)})
-
-
-
-def execute_frappe_method(method: str, args: str = "{}") -> str:
-	"""Execute safe Frappe methods to get or manipulate data.
-	
-	Args:
-		method: The Frappe method to execute (e.g., frappe.client.get_list, frappe.client.get)
-		args: JSON string of arguments to pass to the method
-	"""
-	try:
-		# Parse args from JSON string
-		try:
-			parsed_args = json.loads(args) if args else {}
-		except json.JSONDecodeError:
-			return safe_json_dumps({"error": "Invalid JSON in args parameter"})
-		
-		# Whitelist of allowed methods
-		allowed_methods = [
-			"frappe.client.get_list",
-			"frappe.client.get",
-			"frappe.client.insert",
-			"frappe.client.save",
-			"frappe.desk.form.meta.get_meta"
-		]
-		
-		if method not in allowed_methods:
-			return safe_json_dumps({"error": f"Method {method} is not allowed"})
-		
-		result = frappe.call(method, **parsed_args)
-		return safe_json_dumps({"success": True, "result": result})
-		
-	except Exception as e:
-		frappe.log_error(f"Error executing method {method}: {str(e)}")
-		return safe_json_dumps({"error": str(e)})
-
-
-
-def create_doctype(doctype_name: str, fields: str, module: str = "Custom", permissions: str = "[]") -> str:
-	"""Create a new DocType with fields and configuration.
-	
-	Args:
-		doctype_name: Name of the new DocType
-		fields: JSON string of fields to add to the DocType
-		module: Module where the DocType should be created
-		permissions: JSON string of permission settings for the DocType
-	"""
-	try:
-		# Check if user has System Manager role
-		if "System Manager" not in frappe.get_roles():
-			return safe_json_dumps({"error": "Only System Managers can create DocTypes"})
-		
-		# Check if DocType already exists
-		if frappe.db.exists("DocType", doctype_name):
-			return safe_json_dumps({"error": f"DocType '{doctype_name}' already exists"})
-		
-		# Parse fields and permissions from JSON
-		try:
-			parsed_fields = json.loads(fields)
-			parsed_permissions = json.loads(permissions) if permissions else []
-		except json.JSONDecodeError as e:
-			return safe_json_dumps({"error": f"Invalid JSON: {str(e)}"})
-		
-		# Set default permissions if none provided
-		if not parsed_permissions:
-			parsed_permissions = [
-				{
-					"role": "System Manager",
-					"read": 1,
-					"write": 1,
-					"create": 1,
-					"delete": 1
-				}
-			]
-		
-		# Create the DocType document
-		doctype_doc = frappe.get_doc({
-			"doctype": "DocType",
-			"name": doctype_name,
-			"module": module,
-			"custom": 1,
-			"fields": parsed_fields,
-			"permissions": parsed_permissions,
-			"naming_rule": "Autoincrement",
-			"autoname": "naming_series:",
-			"track_changes": 1
-		})
-		
-		# Insert and save
-		doctype_doc.insert()
-		frappe.db.commit()
-		
-		result = {
-			"success": True,
-			"message": f"DocType '{doctype_name}' created successfully",
-			"doctype": doctype_name
-		}
-		return safe_json_dumps(result)
-		
-	except Exception as e:
-		frappe.log_error(f"Error creating DocType: {str(e)}")
-		return safe_json_dumps({"error": str(e)})
-
-
-
-def add_custom_field(dt: str, fieldname: str, label: str, fieldtype: str, options: str = "", insert_after: str = "", reqd: int = 0) -> str:
-	"""Add a custom field to an existing DocType.
-	
-	Args:
-		dt: The DocType to add the field to
-		fieldname: Name of the new field
-		label: Label for the field
-		fieldtype: Type of field (Data, Select, Link, etc.)
-		options: Options for the field (for Select, Link, etc.)
-		insert_after: Field name to insert after
-		reqd: Whether field is mandatory (1 or 0)
-	"""
-	try:
-		# Check if custom field already exists
-		if frappe.db.exists("Custom Field", {"dt": dt, "fieldname": fieldname}):
-			return safe_json_dumps({"error": f"Custom field '{fieldname}' already exists in '{dt}'"})
-		
-		# Create custom field
-		custom_field = frappe.get_doc({
-			"doctype": "Custom Field",
-			"dt": dt,
-			"fieldname": fieldname,
-			"label": label,
-			"fieldtype": fieldtype,
-			"options": options or None,
-			"insert_after": insert_after or None,
-			"reqd": reqd
-		})
-		
-		custom_field.insert()
-		frappe.db.commit()
-		
-		# Clear cache to reflect changes
-		frappe.clear_cache(doctype=dt)
-		
-		result = {
-			"success": True,
-			"message": f"Custom field '{fieldname}' added to '{dt}' successfully",
-			"field": fieldname
-		}
-		return safe_json_dumps(result)
-		
-	except Exception as e:
-		frappe.log_error(f"Error adding custom field: {str(e)}")
-		return safe_json_dumps({"error": str(e)})
-
-
-
-def create_client_script(dt: str, script_name: str, script: str, enabled: int = 1) -> str:
-	"""Create a client script for form customization.
-	
-	Args:
-		dt: DocType the script applies to
-		script_name: Name for the script
-		script: JavaScript code for the client script
-		enabled: Whether script is enabled (1 or 0)
-	"""
-	try:
-		# Check if client script already exists
-		if frappe.db.exists("Client Script", {"name": script_name}):
-			return safe_json_dumps({"error": f"Client Script '{script_name}' already exists"})
-		
-		# Create client script
-		client_script = frappe.get_doc({
-			"doctype": "Client Script",
-			"name": script_name,
-			"dt": dt,
-			"view": "Form",
-			"script": script,
-			"enabled": enabled
-		})
-		
-		client_script.insert()
-		frappe.db.commit()
-		
-		result = {
-			"success": True,
-			"message": f"Client Script '{script_name}' created successfully",
-			"script": script_name
-		}
-		return safe_json_dumps(result)
-		
-	except Exception as e:
-		frappe.log_error(f"Error creating client script: {str(e)}")
-		return safe_json_dumps({"error": str(e)})
-
-
-
-def create_server_script(script_name: str, script_type: str, script: str, reference_doctype: str = "", event_type: str = "", enabled: int = 1) -> str:
-	"""Create a server script for backend logic.
-	
-	Args:
-		script_name: Name for the script
-		script_type: Type of script (DocType Event, API, Scheduler Event)
-		script: Python code for the server script
-		reference_doctype: DocType for DocType Event scripts
-		event_type: Event type (Before Insert, After Insert, etc.)
-		enabled: Whether script is enabled (1 or 0)
-	"""
-	try:
-		# Check if user has System Manager role for server scripts
-		if "System Manager" not in frappe.get_roles():
-			return safe_json_dumps({"error": "Only System Managers can create Server Scripts"})
-		
-		# Check if server script already exists
-		if frappe.db.exists("Server Script", {"name": script_name}):
-			return safe_json_dumps({"error": f"Server Script '{script_name}' already exists"})
-		
-		# Create server script
-		server_script_doc = {
-			"doctype": "Server Script",
-			"name": script_name,
-			"script_type": script_type,
-			"script": script,
-			"enabled": enabled
-		}
-		
-		# Add DocType-specific fields if needed
-		if script_type == "DocType Event" and reference_doctype:
-			server_script_doc["reference_doctype"] = reference_doctype
-			server_script_doc["event_type"] = event_type
-		
-		server_script = frappe.get_doc(server_script_doc)
-		server_script.insert()
-		frappe.db.commit()
-		
-		result = {
-			"success": True,
-			"message": f"Server Script '{script_name}' created successfully",
-			"script": script_name
-		}
-		return safe_json_dumps(result)
-		
-	except Exception as e:
-		frappe.log_error(f"Error creating server script: {str(e)}")
-		return safe_json_dumps({"error": str(e)})
-
-
-
-def customize_form(doctype: str, customizations: str) -> str:
-	"""Customize form layout and field properties.
-	
-	Args:
-		doctype: DocType to customize
-		customizations: JSON string of field customizations and form settings
-	"""
-	try:
-		# Parse customizations from JSON
-		try:
-			parsed_customizations = json.loads(customizations)
-		except json.JSONDecodeError:
-			return safe_json_dumps({"error": "Invalid JSON in customizations parameter"})
-		
-		# Get or create form customization
-		customize_form_name = f"{doctype}-Customize Form"
-		
-		if frappe.db.exists("Customize Form", customize_form_name):
-			customize_form_doc = frappe.get_doc("Customize Form", customize_form_name)
-		else:
-			customize_form_doc = frappe.get_doc({
-				"doctype": "Customize Form",
-				"doc_type": doctype
-			})
-		
-		# Apply customizations
-		for field, properties in parsed_customizations.items():
-			if hasattr(customize_form_doc, field):
-				setattr(customize_form_doc, field, properties)
-		
-		customize_form_doc.save()
-		frappe.db.commit()
-		
-		result = {
-			"success": True,
-			"message": f"Form customization for '{doctype}' updated successfully",
-			"doctype": doctype
-		}
-		return safe_json_dumps(result)
-		
-	except Exception as e:
-		frappe.log_error(f"Error customizing form: {str(e)}")
-		return safe_json_dumps({"error": str(e)})
-
-
-
-def execute_sql_query(query: str, limit: int = 100) -> str:
-	"""Execute a safe SQL query for data analysis.
-	
-	Args:
-		query: SQL SELECT query to execute (only SELECT statements allowed)
-		limit: Maximum number of rows to return
-	"""
-	try:
-		# Check if user has System Manager role for SQL queries
-		if "System Manager" not in frappe.get_roles():
-			return safe_json_dumps({"error": "Only System Managers can execute SQL queries"})
-		
-		# Security check: only allow SELECT statements
-		query_upper = query.strip().upper()
-		if not query_upper.startswith("SELECT"):
-			return safe_json_dumps({"error": "Only SELECT queries are allowed"})
-		
-		# Prevent dangerous operations
-		dangerous_keywords = ["DROP", "DELETE", "UPDATE", "INSERT", "ALTER", "CREATE", "TRUNCATE"]
-		if any(keyword in query_upper for keyword in dangerous_keywords):
-			return safe_json_dumps({"error": "Query contains dangerous operations"})
-		
-		# Add limit if not present
-		if "LIMIT" not in query_upper:
-			query = f"{query} LIMIT {limit}"
-		
-		# Execute query
-		results = frappe.db.sql(query, as_dict=True)
-		
-		result = {
-			"success": True,
-			"results": results,
-			"count": len(results)
-		}
-		return safe_json_dumps(result)
-		
-	except Exception as e:
-		frappe.log_error(f"Error executing SQL query: {str(e)}")
-		return safe_json_dumps({"error": str(e)})
-
-
-
-def execute_python_code(code: str) -> str:
-	"""Execute safe Python code within the Frappe environment.
-	
-	Args:
-		code: Python code to execute (should be safe and non-destructive)
-	"""
-	try:
-		# Check if user has System Manager role for code execution
-		if "System Manager" not in frappe.get_roles():
-			return safe_json_dumps({"error": "Only System Managers can execute Python code"})
-		
-		# Security check: prevent dangerous operations
-		dangerous_keywords = ["import os", "import subprocess", "exec(", "eval(", "__import__", "open(", "file("]
-		if any(keyword in code.lower() for keyword in dangerous_keywords):
-			return safe_json_dumps({"error": "Code contains potentially dangerous operations"})
-		
-		# Create a safe execution environment
-		safe_globals = {
-			"frappe": frappe,
-			"json": json,
-			"print": print,
-			"len": len,
-			"str": str,
-			"int": int,
-			"float": float,
-			"list": list,
-			"dict": dict,
-		}
-		
-		# Capture output
-		import io
-		import sys
-		old_stdout = sys.stdout
-		sys.stdout = captured_output = io.StringIO()
-		
-		try:
-			# Execute the code
-			exec(code, safe_globals)
-			output = captured_output.getvalue()
-		finally:
-			sys.stdout = old_stdout
-		
-		result = {
-			"success": True,
-			"output": output,
-			"message": "Code executed successfully"
-		}
-		return safe_json_dumps(result)
-		
-	except Exception as e:
-		frappe.log_error(f"Error executing Python code: {str(e)}")
-		return safe_json_dumps({"error": str(e)})
-
-
-
-def read_file_content(file_path: str, start_line: Optional[int] = None, end_line: Optional[int] = None) -> Dict[str, Any]:
-	"""Read content from a file in the workspace.
-	
-	Args:
-		file_path: Path to the file to read (relative to frappe-bench or absolute)
-		start_line: Start line number (optional)
-		end_line: End line number (optional)
-	"""
-	try:
-		import os
-		
-		# Security check: ensure path is within allowed directories
-		bench_path = frappe.get_app_path("frappe").replace("/apps/frappe", "")
-		
-		if not os.path.isabs(file_path):
-			file_path = os.path.join(bench_path, file_path)
-		
-		# Normalize and check if path is within bench directory
-		file_path = os.path.normpath(file_path)
-		if not file_path.startswith(bench_path):
-			return {"error": "Access denied: file outside workspace"}
-		
-		if not os.path.exists(file_path):
-			return {"error": f"File not found: {file_path}"}
-		
-		with open(file_path, 'r', encoding='utf-8') as f:
-			if start_line is not None and end_line is not None:
-				lines = f.readlines()
-				selected_lines = lines[start_line-1:end_line] if start_line > 0 else lines
-				content = ''.join(selected_lines)
-			else:
-				content = f.read()
-		
-		return {
-			"success": True,
-			"file_path": file_path,
-			"content": content,
-			"line_count": len(content.splitlines())
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error reading file: {str(e)}")
-		return {"error": str(e)}
-
-
-
-def write_file_content(file_path: str, content: str, mode: str = "w") -> Dict[str, Any]:
-	"""Write content to a file in the workspace.
-	
-	Args:
-		file_path: Path to the file to write (relative to frappe-bench or absolute)
-		content: Content to write to the file
-		mode: Write mode ('w' for overwrite, 'a' for append)
-	"""
-	try:
-		import os
-		
-		# Check if user has System Manager role for file writing (allow copilot operations)
-		user_roles = frappe.get_roles()
-		if "System Manager" not in user_roles and "Administrator" not in user_roles:
-			# Allow if this is called from copilot context
-			current_user = frappe.session.user
-			if current_user != "Administrator":
-				return {"error": "Only System Managers or Administrators can write files"}
-		
-		# Security check: ensure path is within allowed directories
-		bench_path = frappe.get_app_path("frappe").replace("/apps/frappe", "")
-		
-		if not os.path.isabs(file_path):
-			file_path = os.path.join(bench_path, file_path)
-		
-		# Normalize and check if path is within bench directory
-		file_path = os.path.normpath(file_path)
-		if not file_path.startswith(bench_path):
-			return {"error": "Access denied: file outside workspace"}
-		
-		# Create directory if it doesn't exist
-		os.makedirs(os.path.dirname(file_path), exist_ok=True)
-		
-		with open(file_path, mode, encoding='utf-8') as f:
-			f.write(content)
-		
-		return {
-			"success": True,
-			"file_path": file_path,
-			"message": f"File {'appended to' if mode == 'a' else 'written'} successfully"
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error writing file: {str(e)}")
-		return {"error": str(e)}
-
-
-
-def list_directory_contents(dir_path: str = ".", include_hidden: bool = False) -> Dict[str, Any]:
-	"""List contents of a directory in the workspace.
-	
-	Args:
-		dir_path: Directory path to list (relative to frappe-bench or absolute)
-		include_hidden: Whether to include hidden files (starting with .)
-	"""
-	try:
-		import os
-		
-		# Security check: ensure path is within allowed directories
-		bench_path = frappe.get_app_path("frappe").replace("/apps/frappe", "")
-		
-		if not os.path.isabs(dir_path):
-			dir_path = os.path.join(bench_path, dir_path)
-		
-		# Normalize and check if path is within bench directory
-		dir_path = os.path.normpath(dir_path)
-		if not dir_path.startswith(bench_path):
-			return {"error": "Access denied: directory outside workspace"}
-		
-		if not os.path.exists(dir_path):
-			return {"error": f"Directory not found: {dir_path}"}
-		
-		items = []
-		for item in os.listdir(dir_path):
-			if not include_hidden and item.startswith('.'):
-				continue
-			
-			item_path = os.path.join(dir_path, item)
-			stat = os.stat(item_path)
-			items.append({
-				"name": item,
-				"type": "directory" if os.path.isdir(item_path) else "file",
-				"size": stat.st_size,
-				"modified": stat.st_mtime
-			})
-		
-		return {
-			"success": True,
-			"directory": dir_path,
-			"items": items
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error listing directory: {str(e)}")
-		return {"error": str(e)}
-
-
-def create_directory(directory_path: str) -> Dict[str, Any]:
-	"""Create a directory and parent directories if needed.
-	
-	Args:
-		directory_path: Path to the directory to create
-	"""
-	try:
-		import os
-		
-		# Check if user has System Manager role (allow copilot operations)
-		user_roles = frappe.get_roles()
-		if "System Manager" not in user_roles and "Administrator" not in user_roles:
-			# Allow if this is called from copilot context
-			current_user = frappe.session.user
-			if current_user != "Administrator":
-				return {"error": "Only System Managers or Administrators can create directories"}
-		
-		# Security check: ensure path is within allowed directories
-		bench_path = frappe.get_app_path("frappe").replace("/apps/frappe", "")
-		
-		if not os.path.isabs(directory_path):
-			directory_path = os.path.join(bench_path, directory_path)
-		
-		# Normalize and check if path is within bench directory
-		directory_path = os.path.normpath(directory_path)
-		if not directory_path.startswith(bench_path):
-			return {"error": "Access denied: directory outside workspace"}
-		
-		# Create directory
-		os.makedirs(directory_path, exist_ok=True)
-		
-		return {
-			"success": True,
-			"directory_path": directory_path,
-			"message": "Directory created successfully"
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error creating directory: {str(e)}")
-		return {"error": str(e)}
-
-
-def delete_file(file_path: str) -> Dict[str, Any]:
-	"""Delete a file from the filesystem.
-	
-	Args:
-		file_path: Path to the file to delete
-	"""
-	try:
-		import os
-		
-		# Check if user has System Manager role (allow copilot operations)
-		user_roles = frappe.get_roles()
-		if "System Manager" not in user_roles and "Administrator" not in user_roles:
-			# Allow if this is called from copilot context
-			current_user = frappe.session.user
-			if current_user != "Administrator":
-				return {"error": "Only System Managers or Administrators can delete files"}
-		
-		# Security check: ensure path is within allowed directories
-		bench_path = frappe.get_app_path("frappe").replace("/apps/frappe", "")
-		
-		if not os.path.isabs(file_path):
-			file_path = os.path.join(bench_path, file_path)
-		
-		# Normalize and check if path is within bench directory
-		file_path = os.path.normpath(file_path)
-		if not file_path.startswith(bench_path):
-			return {"error": "Access denied: file outside workspace"}
-		
-		# Check if file exists
-		if not os.path.exists(file_path):
-			return {"error": f"File does not exist: {file_path}"}
-		
-		# Delete file
-		os.remove(file_path)
-		
-		return {
-			"success": True,
-			"file_path": file_path,
-			"message": "File deleted successfully"
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error deleting file: {str(e)}")
-		return {"error": str(e)}
-
-
-def move_file(source_path: str, destination_path: str) -> Dict[str, Any]:
-	"""Move or rename a file.
-	
-	Args:
-		source_path: Source file path
-		destination_path: Destination file path
-	"""
-	try:
-		import os
-		import shutil
-		
-		# Check if user has System Manager role (allow copilot operations)
-		user_roles = frappe.get_roles()
-		if "System Manager" not in user_roles and "Administrator" not in user_roles:
-			# Allow if this is called from copilot context
-			current_user = frappe.session.user
-			if current_user != "Administrator":
-				return {"error": "Only System Managers or Administrators can move files"}
-		
-		# Security check: ensure paths are within allowed directories
-		bench_path = frappe.get_app_path("frappe").replace("/apps/frappe", "")
-		
-		if not os.path.isabs(source_path):
-			source_path = os.path.join(bench_path, source_path)
-		if not os.path.isabs(destination_path):
-			destination_path = os.path.join(bench_path, destination_path)
-		
-		# Normalize and check if paths are within bench directory
-		source_path = os.path.normpath(source_path)
-		destination_path = os.path.normpath(destination_path)
-		
-		if not source_path.startswith(bench_path) or not destination_path.startswith(bench_path):
-			return {"error": "Access denied: paths outside workspace"}
-		
-		# Check if source exists
-		if not os.path.exists(source_path):
-			return {"error": f"Source file does not exist: {source_path}"}
-		
-		# Create destination directory if needed
-		os.makedirs(os.path.dirname(destination_path), exist_ok=True)
-		
-		# Move file
-		shutil.move(source_path, destination_path)
-		
-		return {
-			"success": True,
-			"source_path": source_path,
-			"destination_path": destination_path,
-			"message": "File moved successfully"
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error moving file: {str(e)}")
-		return {"error": str(e)}
-
-
-def get_doctype_files(doctype: str, app: str = None) -> Dict[str, Any]:
-	"""Get the file paths for a DocType's JSON, Python, and JavaScript files.
-	
-	Args:
-		doctype: The DocType name
-		app: The app name (optional, will detect if not provided)
-	"""
-	try:
-		import os
-		import glob
-		
-		bench_path = frappe.get_app_path("frappe").replace("/apps/frappe", "")
-		
-		# If app not provided, try to detect it
-		if not app:
-			# First check if DocType exists and get its module
-			try:
-				if frappe.db.exists("DocType", doctype):
-					meta = frappe.get_meta(doctype)
-					module_parts = meta.module.split(".")
-					app = module_parts[0] if len(module_parts) > 0 else "frappe"
-				else:
-					# DocType might not be in database yet, try to find it by searching files
-					file_name = doctype.lower().replace(" ", "_")
-					# Search for the JSON file in all apps - handle different nesting patterns
-					search_patterns = [
-						os.path.join(bench_path, "apps", "*", "*", "doctype", file_name, f"{file_name}.json"),
-						os.path.join(bench_path, "apps", "*", "*", "*", "doctype", file_name, f"{file_name}.json")
-					]
-					
-					found_files = []
-					for pattern in search_patterns:
-						found_files.extend(glob.glob(pattern))
-					
-					if found_files:
-						# Extract app name from the found path
-						found_path = found_files[0]
-						path_parts = found_path.split(os.sep)
-						apps_index = path_parts.index("apps")
-						app = path_parts[apps_index + 1]
-					else:
-						return {"error": f"DocType '{doctype}' not found in any app"}
-			except Exception as e:
-				return {"error": f"Error detecting app for DocType '{doctype}': {str(e)}"}
-		
-		# Convert DocType name to file path format (spaces to underscores, lowercase)
-		file_name = doctype.lower().replace(" ", "_")
-		
-		# Try different app structure patterns
-		possible_paths = [
-			os.path.join(bench_path, "apps", app, app, "doctype", file_name),
-			os.path.join(bench_path, "apps", app, app, app, "doctype", file_name),
-		]
-		
-		doctype_dir = None
-		for path in possible_paths:
-			if os.path.exists(path):
-				doctype_dir = path
-				break
-		
-		if not doctype_dir:
-			return {"error": f"DocType directory not found for {doctype} in app {app}"}
-		
-		files = {
-			"directory": doctype_dir,
-			"json_file": os.path.join(doctype_dir, f"{file_name}.json"),
-			"py_file": os.path.join(doctype_dir, f"{file_name}.py"),
-			"js_file": os.path.join(doctype_dir, f"{file_name}.js"),
-			"test_file": os.path.join(doctype_dir, f"test_{file_name}.py")
-		}
-		
-		# Check which files exist
-		for file_type, file_path in files.items():
-			if file_type != "directory":
-				files[f"{file_type}_exists"] = os.path.exists(file_path)
-		
-		return {
-			"success": True,
-			"doctype": doctype,
-			"app": app,
-			"files": files,
-			"detection_method": "database" if frappe.db.exists("DocType", doctype) else "filesystem"
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error getting DocType files: {str(e)}")
-		return {"error": str(e)}
-
-
-def modify_doctype_json(doctype: str, modifications: dict, app: str = None) -> Dict[str, Any]:
-	"""Directly modify a DocType's JSON definition file.
-	
-	Args:
-		doctype: The DocType name
-		modifications: JSON modifications to apply
-		app: The app name (optional)
-	"""
-	try:
-		import json
-		
-		# Get file paths
-		files_info = get_doctype_files(doctype, app)
-		if not files_info.get("success"):
-			return files_info
-		
-		json_file = files_info["files"]["json_file"]
-		
-		if not os.path.exists(json_file):
-			return {"error": f"JSON file not found: {json_file}"}
-		
-		# Read current JSON
-		with open(json_file, 'r', encoding='utf-8') as f:
-			doctype_json = json.load(f)
-		
-		# Apply modifications
-		def update_dict(target, source):
-			for key, value in source.items():
-				if isinstance(value, dict) and key in target and isinstance(target[key], dict):
-					update_dict(target[key], value)
-				else:
-					target[key] = value
-		
-		update_dict(doctype_json, modifications)
-		
-		# Write back
-		with open(json_file, 'w', encoding='utf-8') as f:
-			json.dump(doctype_json, f, indent=1, sort_keys=True)
-		
-		return {
-			"success": True,
-			"message": f"Successfully modified {doctype} JSON definition",
-			"file_path": json_file,
-			"modifications": modifications
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error modifying DocType JSON: {str(e)}")
-		return {"error": str(e)}
-
-
-def add_doctype_method(doctype: str, method_name: str, method_code: str, app: str = None) -> Dict[str, Any]:
-	"""Add a custom method to a DocType's Python class.
-	
-	Args:
-		doctype: The DocType name
-		method_name: The method name
-		method_code: The Python method code
-		app: The app name (optional)
-	"""
-	try:
-		# Get file paths
-		files_info = get_doctype_files(doctype, app)
-		if not files_info.get("success"):
-			return files_info
-		
-		py_file = files_info["files"]["py_file"]
-		
-		if not os.path.exists(py_file):
-			return {"error": f"Python file not found: {py_file}"}
-		
-		# Read current Python file
-		with open(py_file, 'r', encoding='utf-8') as f:
-			content = f.read()
-		
-		# Check if method already exists
-		if f"def {method_name}(" in content:
-			return {"error": f"Method '{method_name}' already exists in {doctype}"}
-		
-		# Add the method before the last line (usually just a newline)
-		lines = content.splitlines()
-		
-		# Find the class definition and add method
-		class_found = False
-		insert_index = len(lines)
-		
-		for i, line in enumerate(lines):
-			if f"class {doctype.replace(' ', '')}(" in line:
-				class_found = True
-			elif class_found and line.strip() == "":
-				insert_index = i
-				break
-		
-		if not class_found:
-			# If no class found, add at the end
-			insert_index = len(lines)
-		
-		# Format the method code
-		method_lines = method_code.split('\n')
-		formatted_method = []
-		for line in method_lines:
-			if line.strip():
-				formatted_method.append('\t' + line)
-			else:
-				formatted_method.append('')
-		
-		# Insert the method
-		lines.insert(insert_index, '')
-		for line in reversed(formatted_method):
-			lines.insert(insert_index, line)
-		
-		# Write back
-		with open(py_file, 'w', encoding='utf-8') as f:
-			f.write('\n'.join(lines))
-		
-		return {
-			"success": True,
-			"message": f"Successfully added method '{method_name}' to {doctype}",
-			"file_path": py_file,
-			"method_name": method_name
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error adding DocType method: {str(e)}")
-		return {"error": str(e)}
-
-
-def add_doctype_client_script(doctype: str, script_code: str, app: str = None) -> Dict[str, Any]:
-	"""Add or modify client-side JavaScript for a DocType.
-	
-	Args:
-		doctype: The DocType name
-		script_code: The JavaScript code to add
-		app: The app name (optional)
-	"""
-	try:
-		# Get file paths
-		files_info = get_doctype_files(doctype, app)
-		if not files_info.get("success"):
-			return files_info
-		
-		js_file = files_info["files"]["js_file"]
-		
-		# Read existing content or create new
-		if os.path.exists(js_file):
-			with open(js_file, 'r', encoding='utf-8') as f:
-				content = f.read()
-		else:
-			content = f"// Copyright (c) {frappe.utils.now()[:4]}, {frappe.session.user} and contributors\n// For license information, please see license.txt\n\n"
-		
-		# Add the new script code
-		if content.strip():
-			content += "\n\n" + script_code
-		else:
-			content += script_code
-		
-		# Write to file
-		with open(js_file, 'w', encoding='utf-8') as f:
-			f.write(content)
-		
-		return {
-			"success": True,
-			"message": f"Successfully added client script to {doctype}",
-			"file_path": js_file,
-			"script_added": True
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error adding DocType client script: {str(e)}")
-		return {"error": str(e)}
-
-
-
-def execute_terminal_command(command: str, working_directory: Optional[str] = None, timeout: int = 30) -> Dict[str, Any]:
-	"""Execute a terminal command and return the output.
-	
-	Args:
-		command: Terminal command to execute
-		working_directory: Working directory for the command (optional)
-		timeout: Command timeout in seconds
-	"""
-	try:
-		import subprocess
-		import os
-		
-		# Check if user has System Manager role for terminal execution
-		if "System Manager" not in frappe.get_roles():
-			return {"error": "Only System Managers can execute terminal commands"}
-		
-		# Security check: block dangerous commands
-		dangerous_commands = [
-			'rm -rf', 'sudo', 'su', 'chmod 777', 'passwd', 'useradd', 'userdel',
-			'systemctl', 'service', 'reboot', 'shutdown', 'halt', 'poweroff',
-			'dd', 'mkfs', 'fdisk', 'parted', 'mount', 'umount'
-		]
-		
-		if any(dangerous in command.lower() for dangerous in dangerous_commands):
-			return {"error": "Command contains potentially dangerous operations"}
-		
-		# Set working directory
-		if working_directory:
-			bench_path = frappe.get_app_path("frappe").replace("/apps/frappe", "")
-			if not os.path.isabs(working_directory):
-				working_directory = os.path.join(bench_path, working_directory)
-			working_directory = os.path.normpath(working_directory)
-			if not working_directory.startswith(bench_path):
-				return {"error": "Access denied: directory outside workspace"}
-		else:
-			working_directory = frappe.get_app_path("frappe").replace("/apps/frappe", "")
-		
-		# Execute command
-		result = subprocess.run(
-			command,
-			shell=True,
-			cwd=working_directory,
-			capture_output=True,
-			text=True,
-			timeout=timeout
-		)
-		
-		return {
-			"success": True,
-			"command": command,
-			"working_directory": working_directory,
-			"return_code": result.returncode,
-			"stdout": result.stdout,
-			"stderr": result.stderr
-		}
-		
-	except subprocess.TimeoutExpired:
-		return {"error": f"Command timed out after {timeout} seconds"}
-	except Exception as e:
-		frappe.log_error(f"Error executing command: {str(e)}")
-		return {"error": str(e)}
-
-
-
-def search_code_in_workspace(search_term: str, file_extensions: Optional[List[str]] = None, max_results: int = 20) -> Dict[str, Any]:
-	"""Search for code patterns across the workspace.
-	
-	Args:
-		search_term: Text or regex pattern to search for
-		file_extensions: List of file extensions to search in (e.g., ['.py', '.js'])
-		max_results: Maximum number of results to return
-	"""
-	try:
-		import os
-		import re
-		
-		bench_path = frappe.get_app_path("frappe").replace("/apps/frappe", "")
-		results = []
-		
-		# Default file extensions if none provided
-		if not file_extensions:
-			file_extensions = ['.py', '.js', '.html', '.css', '.json', '.md', '.txt', '.yml', '.yaml']
-		
-		def search_in_file(file_path):
-			try:
-				with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
-					lines = f.readlines()
-					for line_num, line in enumerate(lines, 1):
-						if search_term.lower() in line.lower():
-							results.append({
-								"file": os.path.relpath(file_path, bench_path),
-								"line_number": line_num,
-								"line_content": line.strip(),
-								"context": {
-									"before": lines[max(0, line_num-2):line_num-1],
-									"after": lines[line_num:min(len(lines), line_num+2)]
-								}
-							})
-							if len(results) >= max_results:
-								return True
-			except Exception:
-				pass
-			return False
-		
-		# Search in apps directory
-		apps_path = os.path.join(bench_path, "apps")
-		for root, dirs, files in os.walk(apps_path):
-			if len(results) >= max_results:
-				break
-			
-			# Skip hidden directories and __pycache__
-			dirs[:] = [d for d in dirs if not d.startswith('.') and d != '__pycache__']
-			
-			for file in files:
-				if any(file.endswith(ext) for ext in file_extensions):
-					file_path = os.path.join(root, file)
-					if search_in_file(file_path):
-						break
-		
-		return {
-			"success": True,
-			"search_term": search_term,
-			"total_results": len(results),
-			"results": results[:max_results]
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error searching code: {str(e)}")
-		return {"error": str(e)}
-
-
-
-def get_git_status_and_diff() -> Dict[str, Any]:
-	"""Get Git status and recent changes in the workspace."""
-	try:
-		import subprocess
-		import os
-		
-		bench_path = frappe.get_app_path("frappe").replace("/apps/frappe", "")
-		
-		# Get git status
-		status_result = subprocess.run(
-			["git", "status", "--porcelain"],
-			cwd=bench_path,
-			capture_output=True,
-			text=True
-		)
-		
-		# Get recent commits
-		log_result = subprocess.run(
-			["git", "log", "--oneline", "-10"],
-			cwd=bench_path,
-			capture_output=True,
-			text=True
-		)
-		
-		# Get current branch
-		branch_result = subprocess.run(
-			["git", "branch", "--show-current"],
-			cwd=bench_path,
-			capture_output=True,
-			text=True
-		)
-		
-		return {
-			"success": True,
-			"current_branch": branch_result.stdout.strip(),
-			"status": status_result.stdout.strip(),
-			"recent_commits": log_result.stdout.strip(),
-			"has_changes": bool(status_result.stdout.strip())
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error getting git status: {str(e)}")
-		return {"error": str(e)}
-
-
-
-def analyze_frappe_app_structure(app_name: str) -> Dict[str, Any]:
-	"""Analyze the structure and components of a Frappe app.
-	
-	Args:
-		app_name: Name of the Frappe app to analyze
-	"""
-	try:
-		import os
-		
-		bench_path = frappe.get_app_path("frappe").replace("/apps/frappe", "")
-		app_path = os.path.join(bench_path, "apps", app_name)
-		
-		if not os.path.exists(app_path):
-			return {"error": f"App '{app_name}' not found"}
-		
-		analysis = {
-			"app_name": app_name,
-			"app_path": app_path,
-			"doctypes": [],
-			"modules": [],
-			"hooks": {},
-			"dependencies": []
-		}
-		
-		# Analyze DocTypes
-		doctypes_path = os.path.join(app_path, app_name, "doctype")
-		if os.path.exists(doctypes_path):
-			for item in os.listdir(doctypes_path):
-				doctype_path = os.path.join(doctypes_path, item)
-				if os.path.isdir(doctype_path):
-					json_file = os.path.join(doctype_path, f"{item}.json")
-					if os.path.exists(json_file):
-						analysis["doctypes"].append(item)
-		
-		# Analyze modules
-		modules_path = os.path.join(app_path, app_name)
-		if os.path.exists(modules_path):
-			for item in os.listdir(modules_path):
-				item_path = os.path.join(modules_path, item)
-				if os.path.isdir(item_path) and item != "doctype":
-					analysis["modules"].append(item)
-		
-		# Read hooks.py
-		hooks_file = os.path.join(app_path, app_name, "hooks.py")
-		if os.path.exists(hooks_file):
-			with open(hooks_file, 'r') as f:
-				hooks_content = f.read()
-				analysis["hooks"]["content"] = hooks_content[:1000]  # First 1000 chars
-		
-		return {
-			"success": True,
-			"analysis": analysis
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error analyzing app structure: {str(e)}")
-		return {"error": str(e)}
-
-
-
-def get_system_performance_info() -> Dict[str, Any]:
-	"""Get system performance and resource usage information."""
-	try:
-		import psutil
-		import os
-		
-		# Get system info
-		cpu_percent = psutil.cpu_percent(interval=1)
-		memory = psutil.virtual_memory()
-		disk = psutil.disk_usage('/')
-		
-		# Get process info for current Python process
-		process = psutil.Process(os.getpid())
-		process_memory = process.memory_info()
-		
-		return {
-			"success": True,
-			"system": {
-				"cpu_percent": cpu_percent,
-				"memory_total": memory.total,
-				"memory_used": memory.used,
-				"memory_percent": memory.percent,
-				"disk_total": disk.total,
-				"disk_used": disk.used,
-				"disk_percent": (disk.used / disk.total) * 100
-			},
-			"frappe_process": {
-				"memory_rss": process_memory.rss,
-				"memory_vms": process_memory.vms,
-				"cpu_percent": process.cpu_percent()
-			}
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error getting system info: {str(e)}")
-		return {"error": str(e)}
-
-
-# Additional API endpoints for GitHub Copilot-like features
-
-@frappe.whitelist()
-def add_file_to_context(session_name, file_path, content_type="auto"):
-	"""Add a file to the chat context for better AI assistance"""
-	try:
-		session = frappe.get_doc("Copilot Chat Session", session_name)
-		
-		# Check if user has access
-		if session.user != frappe.session.user:
-			frappe.throw(_("You don't have permission to access this chat session"))
-		
-		# Read file content using the existing tool
-		file_content = read_file_content(file_path)
-		
-		if isinstance(file_content, dict) and file_content.get("error"):
-			return {"success": False, "error": file_content["error"]}
-		
-		# Create a context message
-		context_message = f"[FILE CONTEXT] {file_path}:\n```\n{file_content}\n```"
-		
-		# Add as system message to maintain context
-		session.append("messages", {
-			"role": "system",
-			"content": context_message,
-			"timestamp": frappe.utils.now()
-		})
-		
-		session.save()
-		
-		return {
-			"success": True,
-			"message": f"Added {file_path} to chat context",
-			"file_path": file_path
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error adding file to context: {str(e)}")
-		return {"success": False, "error": str(e)}
-
-
-@frappe.whitelist()
-def execute_code_with_output(session_name, code, language="python", working_directory=None):
-	"""Execute code and return output, adding both to chat context"""
-	try:
-		session = frappe.get_doc("Copilot Chat Session", session_name)
-		
-		# Check if user has access
-		if session.user != frappe.session.user:
-			frappe.throw(_("You don't have permission to access this chat session"))
-		
-		if language == "python":
-			# Execute Python code
-			result = execute_python_code(code)
-		elif language == "shell":
-			# Execute terminal command
-			result = execute_terminal_command(code, working_directory)
-		else:
-			return {"success": False, "error": f"Unsupported language: {language}"}
-		
-		# Add code execution to chat history
-		session.append("messages", {
-			"role": "system",
-			"content": f"[CODE EXECUTION] {language}:\n```{language}\n{code}\n```\n\nOutput:\n```\n{safe_json_dumps(result, indent=2)}\n```",
-			"timestamp": frappe.utils.now()
-		})
-		
-		session.save()
-		
-		return {
-			"success": True,
-			"code": code,
-			"language": language,
-			"result": result
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error executing code: {str(e)}")
-		return {"success": False, "error": str(e)}
-
-
-@frappe.whitelist()
-def get_workspace_overview():
-	"""Get an overview of the current workspace for better context"""
-	try:
-		import os
-		
-		bench_path = frappe.get_app_path("frappe").replace("/apps/frappe", "")
-		
-		# Get installed apps
-		apps = frappe.get_all("Module Def", fields=["name", "app_name"], order_by="app_name")
-		
-		# Get recent files
-		recent_files = []
-		apps_path = os.path.join(bench_path, "apps")
-		
-		for app_info in apps:
-			app_path = os.path.join(apps_path, app_info.app_name)
-			if os.path.exists(app_path):
-				# Get recent Python files
-				for root, dirs, files in os.walk(app_path):
-					dirs[:] = [d for d in dirs if not d.startswith('.') and d != '__pycache__']
-					for file in files:
-						if file.endswith(('.py', '.js', '.json', '.md')):
-							file_path = os.path.join(root, file)
-							try:
-								stat = os.stat(file_path)
-								recent_files.append({
-									"path": file_path,
-									"name": file,
-									"modified": stat.st_mtime,
-									"size": stat.st_size
-								})
-							except:
-								continue
-		
-		# Sort by modification time and take top 20
-		recent_files.sort(key=lambda x: x["modified"], reverse=True)
-		recent_files = recent_files[:20]
-		
-		# Get git info
-		git_info = get_git_status_and_diff()
-		
-		return {
-			"success": True,
-			"workspace_path": bench_path,
-			"installed_apps": [app.app_name for app in apps],
-			"recent_files": recent_files,
-			"git_info": git_info
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error getting workspace overview: {str(e)}")
-		return {"success": False, "error": str(e)}
-
-
-@frappe.whitelist()
-def search_workspace(query, file_types=None, max_results=50):
-	"""Search for files and content in the workspace"""
-	try:
-		if file_types is None:
-			file_types = [".py", ".js", ".json", ".md", ".html", ".css"]
-		
-		# Use the existing search tool
-		search_result = search_code_in_workspace(query, max_results)
-		
-		return search_result
-		
-	except Exception as e:
-		frappe.log_error(f"Error searching workspace: {str(e)}")
-		return {"success": False, "error": str(e)}
-
-
-@frappe.whitelist()
-def get_file_suggestions(current_file_path=""):
-	"""Get file suggestions based on current context"""
-	try:
-		import os
-		
-		bench_path = frappe.get_app_path("frappe").replace("/apps/frappe", "")
-		suggestions = []
-		
-		if current_file_path:
-			# Get files in the same directory
-			dir_path = os.path.dirname(current_file_path)
-			if os.path.exists(dir_path):
-				for file in os.listdir(dir_path):
-					if file.endswith(('.py', '.js', '.json', '.md')):
-						suggestions.append({
-							"path": os.path.join(dir_path, file),
-							"name": file,
-							"type": "same_directory"
-						})
-		
-		# Add commonly used files
-		common_files = [
-			"apps/frappe/frappe/model/document.py",
-			"apps/frappe/frappe/utils/__init__.py",
-			"apps/erpnext/erpnext/setup/doctype",
-		]
-		
-		for common_file in common_files:
-			full_path = os.path.join(bench_path, common_file)
-			if os.path.exists(full_path):
-				suggestions.append({
-					"path": full_path,
-					"name": os.path.basename(full_path),
-					"type": "common"
-				})
-		
-		return {
-			"success": True,
-			"suggestions": suggestions[:20]
-		}
-		
-	except Exception as e:
-		frappe.log_error(f"Error getting file suggestions: {str(e)}")
-		return {"success": False, "error": str(e)}
-
+	return tools
 
 
 def get_all_tables() -> Dict[str, Any]:
@@ -2714,63 +1386,268 @@ def get_all_doctypes() -> Dict[str, Any]:
 
 
 def describe_table(table_name: str) -> Dict[str, Any]:
-	"""Get the structure and metadata of a specific table.
+	"""Get comprehensive structure and metadata of a specific table with business context.
 	
 	Args:
 		table_name: Name of the table to describe (can be DocType name or actual table name)
 	"""
+	execution_log = []
 	try:
+		execution_log.append(f"🔍 **Analyzing table:** {table_name}")
+		
 		# If it's a DocType name, convert to table name
 		actual_table_name = table_name
+		is_doctype = False
+		
 		if not table_name.startswith("tab") and not table_name.startswith("__"):
 			# Check if it's a DocType name
 			if frappe.db.exists("DocType", table_name):
 				actual_table_name = f"tab{table_name}"
+				is_doctype = True
+				execution_log.append(f"✅ **DocType found:** Converting to table {actual_table_name}")
 			else:
-				return {"error": f"Table or DocType '{table_name}' not found"}
+				execution_log.append(f"❌ **Not found:** Table or DocType '{table_name}' does not exist")
+				return {
+					"success": False,
+					"error": f"Table or DocType '{table_name}' not found",
+					"execution_log": execution_log
+				}
+		else:
+			is_doctype = actual_table_name.startswith("tab")
 		
-		# Get table structure
+		# Get basic table structure
+		execution_log.append(f"📋 **Getting table structure...**")
 		describe_result = frappe.db.sql(f"DESCRIBE `{actual_table_name}`", as_dict=True)
 		
-		# Get row count
+		# Get row count and size information
+		execution_log.append(f"📊 **Getting table statistics...**")
 		count_result = frappe.db.sql(f"SELECT COUNT(*) as count FROM `{actual_table_name}`", as_dict=True)
 		row_count = count_result[0].count if count_result else 0
 		
-		# If it's a DocType table, get additional metadata
+		# Get table size information
+		try:
+			current_db = frappe.db.sql("SELECT DATABASE()", as_list=True)[0][0]
+			size_query = """
+				SELECT 
+					ROUND(((data_length + index_length) / 1024 / 1024), 2) AS size_mb,
+					ROUND((data_length / 1024 / 1024), 2) AS data_mb,
+					ROUND((index_length / 1024 / 1024), 2) AS index_mb,
+					engine,
+					table_collation
+				FROM information_schema.tables 
+				WHERE table_schema = %s AND table_name = %s
+			"""
+			size_result = frappe.db.sql(size_query, (current_db, actual_table_name), as_dict=True)
+			table_size = size_result[0] if size_result else {}
+		except:
+			table_size = {}
+		
+		# Enhanced DocType information with relationships
 		doctype_info = None
-		if actual_table_name.startswith("tab"):
+		field_relationships = []
+		business_context = {}
+		
+		if is_doctype:
 			doctype_name = actual_table_name[3:]  # Remove 'tab' prefix
+			execution_log.append(f"🔍 **Analyzing DocType:** {doctype_name}")
+			
 			if frappe.db.exists("DocType", doctype_name):
 				meta = frappe.get_meta(doctype_name)
+				
+				# Get comprehensive field information
+				detailed_fields = []
+				for field in meta.fields:
+					field_info = {
+						"fieldname": field.fieldname,
+						"label": field.label,
+						"fieldtype": field.fieldtype,
+						"options": field.options,
+						"reqd": field.reqd,
+						"unique": field.unique,
+						"read_only": field.read_only,
+						"hidden": field.hidden,
+						"default": field.default,
+						"description": field.description,
+						"insert_after": field.insert_after,
+						"in_list_view": field.in_list_view,
+						"in_standard_filter": field.in_standard_filter,
+						"precision": field.precision if hasattr(field, 'precision') else None,
+						"length": field.length if hasattr(field, 'length') else None
+					}
+					
+					# Analyze field relationships
+					if field.fieldtype in ["Link", "Dynamic Link"]:
+						relationship_info = {
+							"field": field.fieldname,
+							"type": "Link",
+							"target_doctype": field.options,
+							"label": field.label
+						}
+						if field.options:
+							# Get target table information
+							target_table = f"tab{field.options}"
+							if frappe.db.exists("DocType", field.options):
+								target_meta = frappe.get_meta(field.options)
+								relationship_info.update({
+									"target_table": target_table,
+									"target_module": target_meta.module,
+									"target_is_custom": target_meta.custom
+								})
+						field_relationships.append(relationship_info)
+						field_info["relationship"] = relationship_info
+					
+					elif field.fieldtype == "Table":
+						relationship_info = {
+							"field": field.fieldname,
+							"type": "Child Table",
+							"child_doctype": field.options,
+							"label": field.label
+						}
+						if field.options:
+							child_table = f"tab{field.options}"
+							if frappe.db.exists("DocType", field.options):
+								child_meta = frappe.get_meta(field.options)
+								relationship_info.update({
+									"child_table": child_table,
+									"child_module": child_meta.module,
+									"child_is_custom": child_meta.custom
+								})
+						field_relationships.append(relationship_info)
+						field_info["relationship"] = relationship_info
+					
+					detailed_fields.append(field_info)
+				
+				# Get business context based on DocType name and module
+				business_context = {
+					"category": "Unknown",
+					"business_purpose": "Not specified",
+					"common_use_cases": []
+				}
+				
+				# Categorize based on common Frappe patterns
+				module = meta.module.lower()
+				doctype_lower = doctype_name.lower()
+				
+				if any(word in doctype_lower for word in ["customer", "client", "lead", "contact"]):
+					business_context.update({
+						"category": "Customer Management",
+						"business_purpose": "Manages customer information and relationships",
+						"common_use_cases": ["Customer data", "Contact management", "Sales tracking"]
+					})
+				elif any(word in doctype_lower for word in ["item", "product", "inventory", "stock"]):
+					business_context.update({
+						"category": "Inventory Management",
+						"business_purpose": "Manages products, items and inventory",
+						"common_use_cases": ["Product catalog", "Stock levels", "Inventory tracking"]
+					})
+				elif any(word in doctype_lower for word in ["sales", "order", "invoice", "quotation"]):
+					business_context.update({
+						"category": "Sales Management",
+						"business_purpose": "Manages sales processes and transactions",
+						"common_use_cases": ["Sales orders", "Invoicing", "Revenue tracking"]
+					})
+				elif any(word in doctype_lower for word in ["purchase", "supplier", "vendor"]):
+					business_context.update({
+						"category": "Purchase Management",
+						"business_purpose": "Manages purchasing and supplier relationships",
+						"common_use_cases": ["Purchase orders", "Supplier management", "Procurement"]
+					})
+				elif any(word in doctype_lower for word in ["employee", "hr", "payroll", "attendance"]):
+					business_context.update({
+						"category": "Human Resources",
+						"business_purpose": "Manages employee information and HR processes",
+						"common_use_cases": ["Employee records", "Payroll", "Attendance tracking"]
+					})
+				elif any(word in doctype_lower for word in ["account", "journal", "payment", "gl"]):
+					business_context.update({
+						"category": "Accounting & Finance",
+						"business_purpose": "Manages financial transactions and accounting",
+						"common_use_cases": ["Financial records", "Accounting entries", "Payment tracking"]
+					})
+				elif "custom" in module or meta.custom:
+					business_context.update({
+						"category": "Custom Business Logic",
+						"business_purpose": "Custom business-specific functionality",
+						"common_use_cases": ["Custom workflows", "Business-specific data", "Custom processes"]
+					})
+				
 				doctype_info = {
 					"doctype": doctype_name,
 					"module": meta.module,
 					"is_custom": meta.custom,
 					"is_table": meta.istable,
 					"is_single": meta.issingle,
-					"fields": [
-						{
-							"fieldname": f.fieldname,
-							"label": f.label,
-							"fieldtype": f.fieldtype,
-							"options": f.options,
-							"reqd": f.reqd
-						}
-						for f in meta.fields
-					]
+					"is_submittable": meta.is_submittable,
+					"has_web_view": meta.has_web_view,
+					"track_changes": meta.track_changes,
+					"allow_rename": meta.allow_rename,
+					"title_field": meta.title_field,
+					"search_fields": meta.search_fields,
+					"sort_field": meta.sort_field,
+					"sort_order": meta.sort_order,
+					"fields": detailed_fields,
+					"total_fields": len(detailed_fields),
+					"link_fields": len([f for f in detailed_fields if f.get("relationship", {}).get("type") == "Link"]),
+					"table_fields": len([f for f in detailed_fields if f.get("relationship", {}).get("type") == "Child Table"]),
+					"required_fields": len([f for f in detailed_fields if f.get("reqd")]),
+					"business_context": business_context,
+					"field_relationships": field_relationships
 				}
+				
+				execution_log.append(f"✅ **DocType analysis complete:** {len(detailed_fields)} fields, {len(field_relationships)} relationships")
 		
-		return clean_db_result({
+		# Find reverse relationships (tables that link to this one)
+		reverse_relationships = []
+		if is_doctype:
+			execution_log.append(f"🔍 **Finding reverse relationships...**")
+			try:
+				# Find all Link fields that point to this DocType
+				reverse_links = frappe.db.sql("""
+					SELECT DISTINCT parent, fieldname, label, options
+					FROM `tabDocField`
+					WHERE fieldtype = 'Link' AND options = %s
+					AND parent != %s
+				""", (doctype_name, doctype_name), as_dict=True)
+				
+				for link in reverse_links:
+					if frappe.db.exists("DocType", link.parent):
+						reverse_relationships.append({
+							"source_doctype": link.parent,
+							"source_table": f"tab{link.parent}",
+							"field_name": link.fieldname,
+							"field_label": link.label,
+							"relationship_type": "References this table"
+						})
+				
+				execution_log.append(f"✅ **Found {len(reverse_relationships)} reverse relationships**")
+			except Exception as e:
+				execution_log.append(f"⚠️ **Could not find reverse relationships:** {str(e)}")
+		
+		result = {
 			"success": True,
 			"table_name": actual_table_name,
+			"is_doctype_table": is_doctype,
 			"row_count": row_count,
-			"columns": describe_result,
-			"doctype_info": doctype_info
-		})
+			"table_size": table_size,
+			"columns": clean_db_result(describe_result),
+			"column_count": len(describe_result),
+			"doctype_info": clean_db_result(doctype_info) if doctype_info else None,
+			"field_relationships": clean_db_result(field_relationships),
+			"reverse_relationships": clean_db_result(reverse_relationships),
+			"execution_log": execution_log
+		}
+		
+		execution_log.append("✅ **Complete: Table analysis successful**")
+		return clean_db_result(result)
 		
 	except Exception as e:
+		execution_log.append(f"❌ **Error occurred:** {str(e)}")
 		frappe.log_error(f"Error describing table: {str(e)}")
-		return {"error": str(e)}
+		return {
+			"success": False,
+			"error": str(e),
+			"execution_log": execution_log
+		}
 
 
 def query_table_data(table_name: str, limit: int = 10, fields: Optional[str] = None, filters: Optional[str] = None, order_by: Optional[str] = None) -> Dict[str, Any]:
@@ -4405,4 +3282,75 @@ def execute_frappe_method_direct(method: str, args: dict = None) -> Dict[str, An
 			"success": False,
 			"error": str(e),
 			"execution_log": execution_log
+		}
+
+
+def get_claude_function_tools():
+	"""Get function tools for Claude API (converted from OpenAI format)"""
+	# Get the OpenAI tools and convert them to Claude format
+	openai_tools = get_function_tools()
+	
+	claude_tools = []
+	for tool in openai_tools:
+		claude_tool = {
+			"name": tool["function"]["name"],
+			"description": tool["function"]["description"],
+			"input_schema": tool["function"]["parameters"]
+		}
+		claude_tools.append(claude_tool)
+	
+	return claude_tools
+
+
+def execute_function(function_name: str, function_args: dict):
+	"""Execute a function by name with given arguments"""
+	try:
+		# Map function names to actual functions (only functions that exist in this file)
+		function_map = {
+			# Database operations
+			"get_all_tables": get_all_tables,
+			"get_all_doctypes": get_all_doctypes,
+			"describe_table": describe_table,
+			"query_table_data": query_table_data,
+			"execute_sql_query_direct": execute_sql_query_direct,
+			"get_database_statistics": get_database_statistics,
+			"get_table_sizes": get_table_sizes,
+			"get_largest_table": get_largest_table,
+			"search_across_tables": search_across_tables,
+			"get_table_relationships": get_table_relationships,
+			
+			# Terminal operations
+			"execute_terminal_command_direct": execute_terminal_command_direct,
+			
+			# CRUD operations
+			"create_document": create_document,
+			"update_document": update_document,
+			"delete_document": delete_document,
+			"get_document": get_document,
+			"modify_doctype_field": modify_doctype_field,
+			"list_documents": list_documents,
+			"create_user": create_user,
+			"bulk_create_documents": bulk_create_documents,
+			"execute_frappe_method_direct": execute_frappe_method_direct,
+		}
+		
+		if function_name in function_map:
+			func = function_map[function_name]
+			# Handle functions with no arguments
+			if not function_args:
+				return func()
+			else:
+				return func(**function_args)
+		else:
+			return {
+				"error": f"Function '{function_name}' not implemented in this system",
+				"available_functions": list(function_map.keys())
+			}
+			
+	except Exception as e:
+		frappe.log_error(f"Error executing function {function_name}: {str(e)}")
+		return {
+			"error": str(e),
+			"function": function_name,
+			"args": function_args
 		}
