@@ -26,10 +26,14 @@ app_license = "mit"
 
 # include js, css files in header of desk.html
 app_include_css = [
-    "/assets/copilot/css/copilot.css"
+    "/assets/copilot/css/copilot.css",
+    "/assets/copilot/vue_build/copilot_vue.css"
 ]
 app_include_js = [
-    "/assets/copilot/js/copilot.js"
+    "/assets/copilot/js/process_polyfill.js",  # MUST be first
+    "/assets/copilot/js/copilot.js",
+    "/assets/copilot/vue_build/copilot_vue.iife.js",
+    "/assets/copilot/js/ai_app.js"
 ]
 
 # include js, css files in header of web template

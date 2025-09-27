@@ -2,7 +2,7 @@ import frappe
 import json
 
 def after_install():
-	"""Create default Copilot configurations after app installation"""
+	"""Create default Copilot configurations and enhanced features after app installation"""
 	
 	try:
 		frappe.flags.ignore_permissions = True
@@ -10,12 +10,18 @@ def after_install():
 		# Ensure all required configurations exist
 		ensure_copilot_configurations()
 		
+		# Setup enhanced features
+		setup_enhanced_features()
+		
+		# Setup navigation
+		setup_navigation()
+		
 		# Create default user permissions if needed
 		ensure_user_permissions()
 		
 		# Display success message
-		frappe.msgprint("Copilot app installed successfully! Default AI configurations have been created.", 
-						title="Installation Complete", indicator="green")
+		frappe.msgprint("Enhanced Copilot app installed successfully! Modern AI assistant with advanced features is now available.", 
+						title="Enhanced Installation Complete", indicator="green")
 		
 		frappe.db.commit()
 		
@@ -24,6 +30,61 @@ def after_install():
 		frappe.throw(f"Error setting up Copilot configurations: {str(e)}")
 	finally:
 		frappe.flags.ignore_permissions = False
+
+
+def setup_enhanced_features():
+	"""Setup enhanced copilot features"""
+	try:
+		# Create enhanced copilot configuration
+		from copilot.config.enhanced_config import get_enhanced_config
+		
+		config = get_enhanced_config()
+		frappe.logger().info(f"Enhanced Copilot configuration loaded: version {config.get('version')}")
+		
+		# Setup default user preferences for admin
+		setup_default_user_preferences()
+		
+		frappe.logger().info("Enhanced Copilot features setup completed")
+		
+	except Exception as e:
+		frappe.log_error(f"Error setting up enhanced features: {str(e)}")
+
+
+def setup_navigation():
+	"""Setup enhanced navigation"""
+	try:
+		from copilot.utils.navigation import setup_enhanced_navigation
+		
+		result = setup_enhanced_navigation()
+		if result.get("success"):
+			frappe.logger().info("Enhanced navigation setup completed")
+		else:
+			frappe.logger().error(f"Enhanced navigation setup failed: {result.get('error')}")
+		
+	except Exception as e:
+		frappe.log_error(f"Error setting up navigation: {str(e)}")
+
+
+def setup_default_user_preferences():
+	"""Setup default user preferences for the current user"""
+	try:
+		from copilot.copilot.doctype.copilot_user_preferences.copilot_user_preferences import CopilotUserPreferences
+		
+		# Create preferences for Administrator
+		admin_user = "Administrator"
+		if not frappe.db.exists("Copilot User Preferences", admin_user):
+			CopilotUserPreferences.create_default_preferences(admin_user)
+			frappe.logger().info(f"Created default preferences for {admin_user}")
+		
+		# Create preferences for current user if different from Administrator
+		current_user = frappe.session.user
+		if current_user != admin_user and current_user != "Guest":
+			if not frappe.db.exists("Copilot User Preferences", current_user):
+				CopilotUserPreferences.create_default_preferences(current_user)
+				frappe.logger().info(f"Created default preferences for {current_user}")
+		
+	except Exception as e:
+		frappe.log_error(f"Error setting up default user preferences: {str(e)}")
 
 
 def ensure_copilot_configurations():

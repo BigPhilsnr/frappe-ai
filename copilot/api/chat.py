@@ -3354,3 +3354,393 @@ def execute_function(function_name: str, function_args: dict):
 			"function": function_name,
 			"args": function_args
 		}
+
+
+# Enhanced API Endpoints for Modern AI Assistant Features
+
+@frappe.whitelist()
+def save_user_preferences(preferences):
+	"""Save user preferences for the enhanced copilot interface"""
+	try:
+		user = frappe.session.user
+		if not user or user == "Guest":
+			return {"success": False, "error": "Authentication required"}
+		
+		# Create or update user preferences document
+		try:
+			pref_doc = frappe.get_doc("Copilot User Preferences", user)
+			pref_doc.preferences = safe_json_dumps(preferences)
+			pref_doc.save()
+		except frappe.DoesNotExistError:
+			pref_doc = frappe.get_doc({
+				"doctype": "Copilot User Preferences", 
+				"user": user,
+				"preferences": safe_json_dumps(preferences)
+			})
+			pref_doc.insert()
+		
+		frappe.db.commit()
+		
+		return {
+			"success": True,
+			"message": "User preferences saved successfully"
+		}
+		
+	except Exception as e:
+		frappe.log_error(f"Error saving user preferences: {str(e)}")
+		return {
+			"success": False,
+			"error": f"Failed to save preferences: {str(e)}"
+		}
+
+
+@frappe.whitelist()
+def get_user_preferences():
+	"""Get user preferences for the enhanced copilot interface"""
+	try:
+		user = frappe.session.user
+		if not user or user == "Guest":
+			return {"success": False, "error": "Authentication required"}
+		
+		try:
+			pref_doc = frappe.get_doc("Copilot User Preferences", user)
+			preferences = json.loads(pref_doc.preferences) if pref_doc.preferences else {}
+		except frappe.DoesNotExistError:
+			# Return default preferences
+			preferences = {
+				"theme": "dark",
+				"voiceEnabled": True,
+				"autoSuggest": True,
+				"animations": True,
+				"showTyping": True,
+				"ttsEnabled": False,
+				"voiceLang": "en-US"
+			}
+		
+		return {
+			"success": True,
+			"preferences": preferences
+		}
+		
+	except Exception as e:
+		frappe.log_error(f"Error getting user preferences: {str(e)}")
+		return {
+			"success": False,
+			"error": f"Failed to get preferences: {str(e)}"
+		}
+
+
+@frappe.whitelist()
+def get_smart_suggestions(context="", message_history=None):
+	"""Get smart suggestions based on context and message history"""
+	try:
+		if not message_history:
+			message_history = []
+		
+		# Parse message history if it's a string
+		if isinstance(message_history, str):
+			try:
+				message_history = json.loads(message_history)
+			except:
+				message_history = []
+		
+		# Default suggestions based on context
+		suggestions = []
+		
+		# Context-aware suggestions
+		if "error" in context.lower() or "problem" in context.lower():
+			suggestions.extend([
+				"Help me debug this error",
+				"Show me the error logs",
+				"How do I fix this issue?"
+			])
+		elif "doctype" in context.lower():
+			suggestions.extend([
+				"How do I create a new DocType?",
+				"Show me the DocType structure",
+				"Help me customize this DocType"
+			])
+		elif "database" in context.lower() or "sql" in context.lower():
+			suggestions.extend([
+				"Show me the database schema",
+				"Help me write a query",
+				"Show database statistics"
+			])
+		else:
+			# General suggestions
+			suggestions.extend([
+				"Help me with ERPNext",
+				"Show me system information",
+				"How do I create a custom script?",
+				"Show me the database tables"
+			])
+		
+		# Limit to 6 suggestions
+		suggestions = suggestions[:6]
+		
+		return {
+			"success": True,
+			"suggestions": suggestions
+		}
+		
+	except Exception as e:
+		frappe.log_error(f"Error getting smart suggestions: {str(e)}")
+		return {
+			"success": False,
+			"error": f"Failed to get suggestions: {str(e)}"
+		}
+
+
+@frappe.whitelist()
+def get_chat_analytics(session_name=None):
+	"""Get analytics for chat sessions"""
+	try:
+		user = frappe.session.user
+		if not user or user == "Guest":
+			return {"success": False, "error": "Authentication required"}
+		
+		analytics = {
+			"total_sessions": 0,
+			"total_messages": 0,
+			"most_active_hour": "N/A",
+			"common_topics": [],
+			"user_satisfaction": "N/A"
+		}
+		
+		# Get session count
+		if session_name:
+			# Analytics for specific session
+			try:
+				session_doc = frappe.get_doc("Copilot Chat Session", session_name)
+				messages = json.loads(session_doc.messages) if session_doc.messages else []
+				analytics["total_messages"] = len(messages)
+				analytics["session_created"] = session_doc.creation
+				analytics["last_activity"] = session_doc.modified
+			except:
+				pass
+		else:
+			# Overall analytics
+			sessions = frappe.get_all("Copilot Chat Session", 
+				filters={"owner": user}, 
+				fields=["name", "messages", "creation", "modified"]
+			)
+			analytics["total_sessions"] = len(sessions)
+			
+			total_messages = 0
+			for session in sessions:
+				if session.messages:
+					try:
+						messages = json.loads(session.messages)
+						total_messages += len(messages)
+					except:
+						pass
+			
+			analytics["total_messages"] = total_messages
+		
+		return {
+			"success": True,
+			"analytics": analytics
+		}
+		
+	except Exception as e:
+		frappe.log_error(f"Error getting chat analytics: {str(e)}")
+		return {
+			"success": False,
+			"error": f"Failed to get analytics: {str(e)}"
+		}
+
+
+@frappe.whitelist()
+def process_voice_transcript(transcript, session_name=None):
+	"""Process voice transcript and return enhanced response"""
+	try:
+		if not transcript or not transcript.strip():
+			return {"success": False, "error": "No transcript provided"}
+		
+		# Clean and process the transcript
+		cleaned_transcript = transcript.strip()
+		
+		# Add voice processing context
+		voice_context = f"[Voice Input] {cleaned_transcript}"
+		
+		# Process as regular message but with voice context
+		if session_name:
+			result = send_message(session_name, voice_context)
+		else:
+			# Create new session for voice input
+			import uuid
+			new_session = f"voice_session_{uuid.uuid4().hex[:8]}"
+			result = send_message(new_session, voice_context)
+			result["new_session"] = new_session
+		
+		return result
+		
+	except Exception as e:
+		frappe.log_error(f"Error processing voice transcript: {str(e)}")
+		return {
+			"success": False,
+			"error": f"Failed to process voice input: {str(e)}"
+		}
+
+
+@frappe.whitelist()
+def get_system_health():
+	"""Get system health information for enhanced monitoring"""
+	try:
+		health_info = {
+			"timestamp": datetime.now().isoformat(),
+			"copilot_status": "healthy",
+			"ai_providers": {},
+			"database_status": "healthy",
+			"system_info": {}
+		}
+		
+		# Check AI provider configurations
+		try:
+			configs = frappe.get_all("Copilot Chat Configuration", 
+				fields=["name", "provider", "is_active"])
+			for config in configs:
+				health_info["ai_providers"][config.provider] = {
+					"configured": True,
+					"active": config.is_active
+				}
+		except:
+			health_info["ai_providers"]["error"] = "Could not fetch configurations"
+		
+		# Basic system info
+		try:
+			import psutil
+			health_info["system_info"] = {
+				"cpu_percent": psutil.cpu_percent(interval=1),
+				"memory_percent": psutil.virtual_memory().percent,
+				"disk_percent": psutil.disk_usage('/').percent
+			}
+		except ImportError:
+			health_info["system_info"]["error"] = "psutil not available"
+		
+		return {
+			"success": True,
+			"health": health_info
+		}
+		
+	except Exception as e:
+		frappe.log_error(f"Error getting system health: {str(e)}")
+		return {
+			"success": False,
+			"error": f"Failed to get system health: {str(e)}"
+		}
+
+
+@frappe.whitelist()
+def export_chat_sessions(format_type="json"):
+	"""Export chat sessions for backup or analysis"""
+	try:
+		user = frappe.session.user
+		if not user or user == "Guest":
+			return {"success": False, "error": "Authentication required"}
+		
+		# Get all user sessions
+		sessions = frappe.get_all("Copilot Chat Session",
+			filters={"owner": user},
+			fields=["name", "session_name", "messages", "creation", "modified"]
+		)
+		
+		export_data = {
+			"export_timestamp": datetime.now().isoformat(),
+			"user": user,
+			"total_sessions": len(sessions),
+			"sessions": []
+		}
+		
+		for session in sessions:
+			session_data = {
+				"id": session.name,
+				"session_name": session.session_name,
+				"created": session.creation.isoformat() if session.creation else None,
+				"modified": session.modified.isoformat() if session.modified else None,
+				"messages": json.loads(session.messages) if session.messages else []
+			}
+			export_data["sessions"].append(session_data)
+		
+		if format_type == "json":
+			return {
+				"success": True,
+				"format": "json",
+				"data": export_data,
+				"filename": f"copilot_sessions_{user}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+			}
+		else:
+			return {
+				"success": False,
+				"error": f"Unsupported format: {format_type}"
+			}
+		
+	except Exception as e:
+		frappe.log_error(f"Error exporting chat sessions: {str(e)}")
+		return {
+			"success": False,
+			"error": f"Failed to export sessions: {str(e)}"
+		}
+
+
+@frappe.whitelist()
+def get_context_suggestions(file_path="", workspace_info=""):
+	"""Get context-aware suggestions based on current workspace"""
+	try:
+		suggestions = {
+			"file_suggestions": [],
+			"workspace_suggestions": [],
+			"quick_actions": []
+		}
+		
+		# File-based suggestions
+		if file_path:
+			if file_path.endswith('.py'):
+				suggestions["file_suggestions"].extend([
+					"Analyze this Python file",
+					"Explain the code structure",
+					"Find potential issues",
+					"Suggest improvements"
+				])
+			elif file_path.endswith('.js'):
+				suggestions["file_suggestions"].extend([
+					"Review this JavaScript code",
+					"Check for best practices",
+					"Explain the functionality",
+					"Suggest optimizations"
+				])
+			elif file_path.endswith('.json'):
+				suggestions["file_suggestions"].extend([
+					"Validate JSON structure",
+					"Explain the data format",
+					"Check for schema compliance"
+				])
+		
+		# Workspace suggestions
+		if workspace_info:
+			suggestions["workspace_suggestions"].extend([
+				"Analyze project structure",
+				"Show recent changes",
+				"Check for common issues",
+				"Suggest improvements"
+			])
+		
+		# Quick actions
+		suggestions["quick_actions"].extend([
+			"Show database schema",
+			"List all DocTypes",
+			"Check system logs",
+			"Run system diagnostics"
+		])
+		
+		return {
+			"success": True,
+			"suggestions": suggestions
+		}
+		
+	except Exception as e:
+		frappe.log_error(f"Error getting context suggestions: {str(e)}")
+		return {
+			"success": False,
+			"error": f"Failed to get context suggestions: {str(e)}"
+		}

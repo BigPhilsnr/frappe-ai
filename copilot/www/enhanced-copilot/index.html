@@ -1,0 +1,259 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ _("Enhanced AI Assistant") }}{% endblock %}
+
+{% block head_include %}
+    <!-- Enhanced Copilot CSS -->
+    <link rel="stylesheet" href="{{ frappe.boot.assets_version }}/assets/copilot/css/copilot-enhanced.css">
+    
+    <!-- FontAwesome for Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css">
+    
+    <!-- Syntax Highlighting -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css">
+    
+    <!-- Page-specific styles -->
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        
+        .web-content {
+            padding: 0;
+            margin: 0;
+        }
+        
+        .enhanced-copilot-page {
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        
+        .enhanced-copilot-container {
+            width: 100%;
+            max-width: 1400px;
+            height: 90vh;
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(20px);
+            border-radius: 20px;
+            box-shadow: 0 25px 45px rgba(0, 0, 0, 0.1);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+        
+        .enhanced-copilot-header {
+            background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+            color: white;
+            padding: 20px 30px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        
+        .enhanced-copilot-brand {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            font-size: 24px;
+            font-weight: 600;
+        }
+        
+        .enhanced-copilot-brand i {
+            font-size: 28px;
+            animation: pulse 2s infinite;
+        }
+        
+        .enhanced-copilot-status {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 14px;
+        }
+        
+        .enhanced-copilot-status-dot {
+            width: 8px;
+            height: 8px;
+            background: #10b981;
+            border-radius: 50%;
+            animation: blink 2s infinite;
+        }
+        
+        .enhanced-copilot-body {
+            flex: 1;
+            position: relative;
+            overflow: hidden;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.7; }
+        }
+        
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+        
+        /* Responsive Design */
+        @media (max-width: 768px) {
+            .enhanced-copilot-page {
+                padding: 10px;
+            }
+            
+            .enhanced-copilot-container {
+                height: 95vh;
+                border-radius: 15px;
+            }
+            
+            .enhanced-copilot-header {
+                padding: 15px 20px;
+            }
+            
+            .enhanced-copilot-brand {
+                font-size: 20px;
+            }
+        }
+    </style>
+{% endblock %}
+
+{% block content %}
+<div class="enhanced-copilot-page">
+    <div class="enhanced-copilot-container">
+        <!-- Enhanced Header -->
+        <div class="enhanced-copilot-header">
+            <div class="enhanced-copilot-brand">
+                <i class="fa fa-robot" aria-hidden="true"></i>
+                <span>Enhanced AI Assistant</span>
+            </div>
+            
+            <div class="enhanced-copilot-status">
+                <div class="enhanced-copilot-status-dot" aria-hidden="true"></div>
+                <span>
+                    {% if ai_providers.openai_configured or ai_providers.claude_configured %}
+                        System Online
+                    {% else %}
+                        Configuration Required
+                    {% endif %}
+                </span>
+            </div>
+        </div>
+        
+        <!-- Chat Container -->
+        <div class="enhanced-copilot-body">
+            <div id="enhanced-copilot-main-container"></div>
+        </div>
+    </div>
+</div>
+
+<!-- Hidden data for JavaScript -->
+<script type="application/json" id="enhanced-copilot-data">
+{
+    "user_preferences": {{ user_preferences | tojson }},
+    "system_info": {{ system_info | tojson }},
+    "ai_providers": {{ ai_providers | tojson }},
+    "csrf_token": "{{ frappe.session.csrf_token }}"
+}
+</script>
+{% endblock %}
+
+{% block script %}
+    <!-- Required JavaScript Libraries -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-core.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/plugins/autoloader/prism-autoloader.min.js"></script>
+    
+    <!-- Enhanced Copilot JavaScript -->
+    <script src="{{ frappe.boot.assets_version }}/assets/copilot/js/copilot-enhanced.js"></script>
+    
+    <script>
+        // Initialize when DOM is ready
+        document.addEventListener('DOMContentLoaded', function() {
+            console.log('Enhanced Copilot Web Page Loaded');
+            
+            // Get configuration data
+            const dataElement = document.getElementById('enhanced-copilot-data');
+            const config = dataElement ? JSON.parse(dataElement.textContent) : {};
+            
+            // Set CSRF token
+            if (config.csrf_token) {
+                window.csrf_token = config.csrf_token;
+            }
+            
+            // Initialize the chat system
+            const container = document.getElementById('enhanced-copilot-main-container');
+            if (container && window.EnhancedCopilotChat) {
+                try {
+                    const chatInstance = new window.EnhancedCopilotChat(container, {
+                        theme: config.user_preferences?.theme || 'light',
+                        autoSave: config.user_preferences?.save_conversations !== false,
+                        features: {
+                            voiceInput: config.user_preferences?.voice_enabled || false,
+                            codeHighlight: true,
+                            fileUpload: true,
+                            contextAware: true,
+                            smartSuggestions: config.user_preferences?.auto_suggest !== false
+                        },
+                        userPreferences: config.user_preferences,
+                        systemInfo: config.system_info,
+                        aiProviders: config.ai_providers
+                    });
+                    
+                    console.log('Enhanced Copilot Chat initialized successfully');
+                    
+                    // Store globally for debugging
+                    window.copilotChatInstance = chatInstance;
+                    
+                } catch (error) {
+                    console.error('Error initializing Enhanced Copilot:', error);
+                    
+                    // Show error message
+                    container.innerHTML = `
+                        <div style="padding: 50px; text-align: center; color: #ef4444;">
+                            <h2>Error Initializing AI Assistant</h2>
+                            <p>${error.message}</p>
+                            <button onclick="location.reload()" style="
+                                background: #4f46e5; 
+                                color: white; 
+                                border: none; 
+                                padding: 10px 20px; 
+                                border-radius: 5px; 
+                                cursor: pointer;
+                                margin-top: 20px;
+                            ">
+                                Retry
+                            </button>
+                        </div>
+                    `;
+                }
+            } else {
+                console.error('Container not found or EnhancedCopilotChat not available');
+                
+                if (container) {
+                    container.innerHTML = `
+                        <div style="padding: 50px; text-align: center; color: #ef4444;">
+                            <h2>AI Assistant Not Available</h2>
+                            <p>The enhanced copilot system could not be loaded.</p>
+                            <p>Please check your installation and try again.</p>
+                        </div>
+                    `;
+                }
+            }
+        });
+        
+        // Global error handler
+        window.addEventListener('error', function(e) {
+            console.error('Global error:', e.error);
+        });
+        
+        // Handle unhandled promise rejections
+        window.addEventListener('unhandledrejection', function(e) {
+            console.error('Unhandled promise rejection:', e.reason);
+        });
+    </script>
+{% endblock %}

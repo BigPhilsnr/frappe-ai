@@ -1,0 +1,128 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "autoname": "field:user",
+ "creation": "2024-01-01 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "user",
+  "theme",
+  "voice_enabled",
+  "auto_suggest",
+  "response_style",
+  "font_size",
+  "animations_enabled",
+  "save_conversations",
+  "analytics_enabled",
+  "api_provider",
+  "debug_mode"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "User",
+   "options": "User",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "default": "light",
+   "fieldname": "theme",
+   "fieldtype": "Select",
+   "label": "Theme",
+   "options": "light\ndark\nauto"
+  },
+  {
+   "default": 0,
+   "fieldname": "voice_enabled",
+   "fieldtype": "Check",
+   "label": "Voice Input Enabled"
+  },
+  {
+   "default": 1,
+   "fieldname": "auto_suggest",
+   "fieldtype": "Check",
+   "label": "Auto Suggestions"
+  },
+  {
+   "default": "detailed",
+   "fieldname": "response_style",
+   "fieldtype": "Select",
+   "label": "Response Style",
+   "options": "detailed\nconcise\ntechnical"
+  },
+  {
+   "default": 14,
+   "fieldname": "font_size",
+   "fieldtype": "Int",
+   "label": "Font Size (px)"
+  },
+  {
+   "default": 1,
+   "fieldname": "animations_enabled",
+   "fieldtype": "Check",
+   "label": "Animations Enabled"
+  },
+  {
+   "default": 1,
+   "fieldname": "save_conversations",
+   "fieldtype": "Check",
+   "label": "Save Conversations"
+  },
+  {
+   "default": 1,
+   "fieldname": "analytics_enabled",
+   "fieldtype": "Check",
+   "label": "Analytics Enabled"
+  },
+  {
+   "default": "openai",
+   "fieldname": "api_provider",
+   "fieldtype": "Select",
+   "label": "Preferred AI Provider",
+   "options": "openai\nclaude"
+  },
+  {
+   "default": 0,
+   "fieldname": "debug_mode",
+   "fieldtype": "Check",
+   "label": "Debug Mode"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2024-01-01 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Copilot",
+ "name": "Copilot User Preferences",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "role": "All",
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

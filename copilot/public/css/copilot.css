@@ -2887,3 +2887,428 @@
 .text-warning {
   color: var(--copilot-warning) !important;
 }
+
+/* Enhanced Copilot Features Styles */
+
+/* Voice Input Styles */
+.copilot-input-action-btn#copilot-voice-btn {
+  position: relative;
+  transition: all 0.3s ease;
+}
+
+.copilot-input-action-btn#copilot-voice-btn.recording {
+  background: var(--copilot-error);
+  color: white;
+  animation: pulse 1.5s infinite;
+}
+
+@keyframes pulse {
+  0% { transform: scale(1); }
+  50% { transform: scale(1.1); }
+  100% { transform: scale(1); }
+}
+
+/* Enhanced Settings Panel */
+.copilot-settings {
+  max-height: 600px;
+  overflow-y: auto;
+}
+
+.copilot-settings-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+  padding-bottom: 15px;
+  border-bottom: 2px solid var(--copilot-border);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--copilot-text-primary);
+}
+
+.copilot-settings-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--copilot-border);
+}
+
+.copilot-settings-tab {
+  padding: 8px 16px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  border-radius: var(--copilot-radius-sm) var(--copilot-radius-sm) 0 0;
+  color: var(--copilot-text-secondary);
+  font-weight: 500;
+  transition: all 0.2s ease;
+  position: relative;
+}
+
+.copilot-settings-tab:hover {
+  background: var(--copilot-bg-secondary);
+  color: var(--copilot-text-primary);
+}
+
+.copilot-settings-tab.active {
+  background: var(--copilot-primary-light);
+  color: var(--copilot-primary);
+  font-weight: 600;
+}
+
+.copilot-settings-tab.active::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--copilot-primary);
+}
+
+.copilot-settings-tab-content {
+  display: none;
+  animation: fadeIn 0.3s ease;
+}
+
+.copilot-settings-tab-content.active {
+  display: block;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Toggle Switch */
+.copilot-toggle {
+  position: relative;
+  display: inline-block;
+  width: 44px;
+  height: 24px;
+}
+
+.copilot-toggle input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.copilot-toggle-slider {
+  position: absolute;
+  cursor: pointer;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: var(--copilot-border-accent);
+  transition: 0.3s;
+  border-radius: 24px;
+}
+
+.copilot-toggle-slider:before {
+  position: absolute;
+  content: "";
+  height: 18px;
+  width: 18px;
+  left: 3px;
+  bottom: 3px;
+  background-color: white;
+  transition: 0.3s;
+  border-radius: 50%;
+  box-shadow: var(--copilot-shadow-sm);
+}
+
+.copilot-toggle input:checked + .copilot-toggle-slider {
+  background-color: var(--copilot-primary);
+}
+
+.copilot-toggle input:checked + .copilot-toggle-slider:before {
+  transform: translateX(20px);
+}
+
+/* Enhanced Quick Actions */
+.copilot-quick-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin: 20px 0;
+}
+
+.copilot-quick-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--copilot-bg-secondary);
+  border: 1px solid var(--copilot-border);
+  border-radius: var(--copilot-radius-md);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--copilot-text-primary);
+}
+
+.copilot-quick-action:hover {
+  background: var(--copilot-primary-light);
+  border-color: var(--copilot-primary);
+  transform: translateY(-2px);
+  box-shadow: var(--copilot-shadow-md);
+}
+
+.copilot-quick-action i {
+  color: var(--copilot-primary);
+  font-size: 16px;
+  width: 20px;
+  text-align: center;
+}
+
+/* Feature Highlights */
+.copilot-feature-highlights {
+  display: flex;
+  justify-content: space-around;
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--copilot-border-light);
+}
+
+.copilot-feature {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--copilot-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.copilot-feature i {
+  color: var(--copilot-primary);
+  font-size: 16px;
+}
+
+/* Typing Indicator */
+.copilot-typing-indicator {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 15px 20px;
+  margin: 10px 0;
+  background: var(--copilot-bg-secondary);
+  border-radius: var(--copilot-radius-lg);
+  color: var(--copilot-text-secondary);
+  font-style: italic;
+}
+
+.copilot-typing-dots {
+  display: flex;
+  gap: 4px;
+}
+
+.copilot-typing-dots span {
+  width: 6px;
+  height: 6px;
+  background: var(--copilot-primary);
+  border-radius: 50%;
+  animation: typing 1.4s infinite ease-in-out;
+}
+
+.copilot-typing-dots span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.copilot-typing-dots span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes typing {
+  0%, 60%, 100% {
+    transform: scale(0.8);
+    opacity: 0.5;
+  }
+  30% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* Toast Notifications */
+.copilot-toast-container {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 10000;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.copilot-toast {
+  min-width: 300px;
+  padding: 12px 16px;
+  background: white;
+  border-radius: var(--copilot-radius-md);
+  box-shadow: var(--copilot-shadow-lg);
+  border-left: 4px solid var(--copilot-primary);
+  transform: translateX(100%);
+  opacity: 0;
+  transition: all 0.3s ease;
+}
+
+.copilot-toast.show {
+  transform: translateX(0);
+  opacity: 1;
+}
+
+.copilot-toast-success {
+  border-left-color: var(--copilot-success);
+}
+
+.copilot-toast-error {
+  border-left-color: var(--copilot-error);
+}
+
+.copilot-toast-warning {
+  border-left-color: var(--copilot-warning);
+}
+
+.copilot-toast-info {
+  border-left-color: var(--copilot-primary);
+}
+
+.copilot-toast-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--copilot-text-primary);
+}
+
+.copilot-toast-content i {
+  font-size: 16px;
+}
+
+.copilot-toast-success .copilot-toast-content i {
+  color: var(--copilot-success);
+}
+
+.copilot-toast-error .copilot-toast-content i {
+  color: var(--copilot-error);
+}
+
+.copilot-toast-warning .copilot-toast-content i {
+  color: var(--copilot-warning);
+}
+
+.copilot-toast-info .copilot-toast-content i {
+  color: var(--copilot-primary);
+}
+
+/* Dark Theme Support */
+.theme-dark {
+  --copilot-bg-primary: #0f172a;
+  --copilot-bg-secondary: #1e293b;
+  --copilot-bg-tertiary: #334155;
+  --copilot-bg-accent: #1e1b2e;
+  --copilot-text-primary: #f1f5f9;
+  --copilot-text-secondary: #cbd5e1;
+  --copilot-text-muted: #94a3b8;
+  --copilot-text-light: #64748b;
+  --copilot-border: #334155;
+  --copilot-border-light: #1e293b;
+  --copilot-border-accent: #475569;
+}
+
+.theme-dark .copilot-toast {
+  background: var(--copilot-bg-secondary);
+  color: var(--copilot-text-primary);
+}
+
+/* Animation Controls */
+.no-animations * {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* Enhanced Input Area */
+.copilot-input-container {
+  position: relative;
+}
+
+.copilot-input-suggestions {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  background: var(--copilot-bg-primary);
+  border: 1px solid var(--copilot-border);
+  border-bottom: none;
+  border-radius: var(--copilot-radius-md) var(--copilot-radius-md) 0 0;
+  max-height: 150px;
+  overflow-y: auto;
+  z-index: 10;
+  display: none;
+}
+
+.copilot-input-suggestions.show {
+  display: block;
+}
+
+.copilot-suggestion-item {
+  padding: 8px 12px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--copilot-border-light);
+  font-size: 14px;
+  color: var(--copilot-text-secondary);
+  transition: all 0.2s ease;
+}
+
+.copilot-suggestion-item:hover {
+  background: var(--copilot-bg-secondary);
+  color: var(--copilot-text-primary);
+}
+
+.copilot-suggestion-item:last-child {
+  border-bottom: none;
+}
+
+/* Responsive Design for Enhanced Features */
+@media (max-width: 768px) {
+  .copilot-quick-actions {
+    grid-template-columns: 1fr;
+  }
+  
+  .copilot-feature-highlights {
+    flex-direction: column;
+    gap: 12px;
+  }
+  
+  .copilot-feature {
+    flex-direction: row;
+    justify-content: center;
+  }
+  
+  .copilot-settings-tabs {
+    flex-direction: column;
+  }
+  
+  .copilot-settings-tab {
+    border-radius: var(--copilot-radius-sm);
+  }
+  
+  .copilot-settings-tab.active::after {
+    display: none;
+  }
+  
+  .copilot-toast-container {
+    left: 10px;
+    right: 10px;
+    top: 10px;
+  }
+  
+  .copilot-toast {
+    min-width: auto;
+  }
+}

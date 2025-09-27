@@ -1,35 +1,197 @@
-// Copilot Chat - Plain JavaScript Implementation
+// Enhanced Copilot Chat - Modern AI Assistant Implementation
 (function() {
-  console.log('Copilot Chat initialized (Plain JavaScript)');
+  console.log('Enhanced Copilot Chat initialized with modern features');
 
   let copilotModal = null;
   let chatInstance = null;
+  
+  // Enhanced features configuration
+  const ENHANCED_CONFIG = {
+    version: "2.0.0",
+    features: {
+      voiceInput: true,
+      codeHighlight: true,
+      glassmorphism: true,
+      animations: true,
+      smartSuggestions: true,
+      contextAware: true,
+      fileUpload: true,
+      typing: true
+    },
+    theme: {
+      primaryColor: "#4f46e5",
+      secondaryColor: "#7c3aed",
+      glassmorphismOpacity: 0.9
+    }
+  };
 
-  // Chat class to manage chat functionality
+  // Enhanced Chat class to manage modern AI assistant functionality
   class CopilotChat {
     constructor(container, options = {}) {
-      console.log('CopilotChat constructor called with container:', container);
+      console.log('Enhanced CopilotChat constructor called with container:', container);
       
       if (!container) {
-        throw new Error('Container is required for CopilotChat');
+        throw new Error('Container is required for Enhanced CopilotChat');
       }
       
       this.container = container;
-      this.options = options;
+      this.options = {
+        theme: 'light',
+        autoSave: true,
+        animations: true,
+        voiceInput: ENHANCED_CONFIG.features.voiceInput,
+        glassmorphism: ENHANCED_CONFIG.features.glassmorphism,
+        ...options
+      };
       this.messages = [];
       this.isLoading = false;
       this.settingsVisible = false;
       this.currentSession = null;
       this.chatSessions = new Map(); // Store multiple chat sessions
       this.sessionCounter = 0;
+      this.currentModel = 'openai';
+      this.dbExplorerVisible = false;
+      this.terminalVisible = false;
+      
+      // Enhanced features
+      this.voiceRecognition = null;
+      this.speechSynthesis = null;
+      this.isRecording = false;
+      this.typingIndicator = false;
+      this.contextHistory = [];
+      this.smartSuggestions = [];
+      this.userPreferences = this.loadUserPreferences();
+      this.currentTheme = this.userPreferences.theme || 'dark';
+      
+      // Initialize enhanced features
+      this.initializeVoiceRecognition();
+      this.initializeSpeechSynthesis();
       
       try {
         this.init();
+        this.setupKeyboardShortcuts();
+        console.log('Enhanced CopilotChat initialized successfully with all modern features');
       } catch (error) {
-        console.error('Error in CopilotChat initialization:', error);
+        console.error('Error in Enhanced CopilotChat initialization:', error);
         this.renderErrorState(error);
         throw error;
       }
+    }
+
+    // Load user preferences from localStorage
+    loadUserPreferences() {
+      try {
+        const prefs = localStorage.getItem('copilot_preferences');
+        return prefs ? JSON.parse(prefs) : {
+          theme: 'dark',
+          voiceEnabled: true,
+          autoSuggest: true,
+          animations: true,
+          showTyping: true,  // Default to true
+          ttsEnabled: false,
+          voiceLang: 'en-US'
+        };
+      } catch (e) {
+        console.warn('Failed to load user preferences:', e);
+        return {
+          theme: 'dark',
+          voiceEnabled: true,
+          autoSuggest: true,
+          animations: true,
+          showTyping: true,  // Default to true even on error
+          ttsEnabled: false,
+          voiceLang: 'en-US'
+        };
+      }
+    }
+
+    // Save user preferences to localStorage
+    saveUserPreferences() {
+      try {
+        localStorage.setItem('copilot_preferences', JSON.stringify(this.userPreferences));
+      } catch (e) {
+        console.warn('Failed to save user preferences:', e);
+      }
+    }
+
+    // Initialize voice recognition for voice input
+    initializeVoiceRecognition() {
+      if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+        console.warn('Speech recognition not supported');
+        this.options.voiceInput = false;
+        return;
+      }
+
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      this.voiceRecognition = new SpeechRecognition();
+      this.voiceRecognition.continuous = false;
+      this.voiceRecognition.interimResults = true;
+      this.voiceRecognition.lang = 'en-US';
+
+      this.voiceRecognition.onstart = () => {
+        this.isRecording = true;
+        this.updateVoiceButton();
+        this.showToast('🎤 Listening...', 'info');
+      };
+
+      this.voiceRecognition.onresult = (event) => {
+        let finalTranscript = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          if (event.results[i].isFinal) {
+            finalTranscript += event.results[i][0].transcript;
+          }
+        }
+        if (finalTranscript) {
+          const input = this.container.querySelector('.copilot-input');
+          if (input) {
+            input.value = finalTranscript.trim();
+            input.focus();
+          }
+        }
+      };
+
+      this.voiceRecognition.onerror = (event) => {
+        console.error('Speech recognition error:', event.error);
+        this.isRecording = false;
+        this.updateVoiceButton();
+        this.showToast('Voice recognition error', 'error');
+      };
+
+      this.voiceRecognition.onend = () => {
+        this.isRecording = false;
+        this.updateVoiceButton();
+      };
+    }
+
+    // Initialize speech synthesis for voice output
+    initializeSpeechSynthesis() {
+      if (!('speechSynthesis' in window)) {
+        console.warn('Speech synthesis not supported');
+        return;
+      }
+      this.speechSynthesis = window.speechSynthesis;
+    }
+
+    // Setup keyboard shortcuts
+    setupKeyboardShortcuts() {
+      document.addEventListener('keydown', (e) => {
+        // Ctrl/Cmd + K to open copilot
+        if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+          e.preventDefault();
+          this.toggleModal();
+        }
+        
+        // Ctrl/Cmd + / to toggle settings
+        if ((e.ctrlKey || e.metaKey) && e.key === '/') {
+          e.preventDefault();
+          this.toggleSettings();
+        }
+        
+        // Escape to close modal
+        if (e.key === 'Escape') {
+          this.closeModal();
+        }
+      });
     }
 
     init() {
@@ -168,35 +330,116 @@
           
           <div class="copilot-chat-messages" id="copilot-messages">
             ${this.renderEmptyState()}
+            <div class="copilot-typing-indicator" id="copilot-typing" style="display: none;">
+              <div class="copilot-typing-dots">
+                <span></span>
+                <span></span>
+                <span></span>
+              </div>
+              <span class="copilot-typing-text">AI is thinking...</span>
+            </div>
           </div>
           
           <div class="copilot-settings" id="copilot-settings">
-            <div class="copilot-settings-title">Chat Settings</div>
-            <div class="copilot-setting-item">
-              <span class="copilot-setting-label">AI Provider</span>
-              <div class="copilot-setting-control">
-                <select id="copilot-provider-selector" class="copilot-select">
-                  <option value="">Loading...</option>
-                </select>
-                <button id="copilot-refresh-configs" class="copilot-btn-small" title="Refresh configurations">
-                  <i class="fa fa-refresh"></i>
-                </button>
+            <div class="copilot-settings-title">
+              <i class="fa fa-cog"></i> Chat Settings
+              <button class="copilot-close-btn" id="copilot-close-settings">×</button>
+            </div>
+            
+            <div class="copilot-settings-tabs">
+              <button class="copilot-settings-tab active" data-tab="ai">AI Settings</button>
+              <button class="copilot-settings-tab" data-tab="ui">UI Preferences</button>
+              <button class="copilot-settings-tab" data-tab="voice">Voice & Audio</button>
+            </div>
+            
+            <div class="copilot-settings-content">
+              <div class="copilot-settings-tab-content active" id="copilot-settings-ai">
+                <div class="copilot-setting-item">
+                  <span class="copilot-setting-label">AI Provider</span>
+                  <div class="copilot-setting-control">
+                    <select id="copilot-provider-selector" class="copilot-select">
+                      <option value="">Loading...</option>
+                    </select>
+                    <button id="copilot-refresh-configs" class="copilot-btn-small" title="Refresh configurations">
+                      <i class="fa fa-refresh"></i>
+                    </button>
+                  </div>
+                </div>
+                <div class="copilot-setting-item">
+                  <span class="copilot-setting-label">Current Model</span>
+                  <span class="copilot-setting-value" id="copilot-current-model">Loading...</span>
+                </div>
+                <div class="copilot-setting-item">
+                  <span class="copilot-setting-label">Status</span>
+                  <span class="copilot-setting-value" id="copilot-connection-status">
+                    <i class="fa fa-circle text-success"></i> Connected
+                  </span>
+                </div>
+                <div class="copilot-settings-actions">
+                  <button id="copilot-test-connection" class="copilot-btn-secondary">
+                    <i class="fa fa-plug"></i> Test Connection
+                  </button>
+                </div>
               </div>
-            </div>
-            <div class="copilot-setting-item">
-              <span class="copilot-setting-label">Current Model</span>
-              <span class="copilot-setting-value" id="copilot-current-model">Loading...</span>
-            </div>
-            <div class="copilot-setting-item">
-              <span class="copilot-setting-label">Status</span>
-              <span class="copilot-setting-value" id="copilot-connection-status">
-                <i class="fa fa-circle text-success"></i> Connected
-              </span>
-            </div>
-            <div class="copilot-settings-actions">
-              <button id="copilot-test-connection" class="copilot-btn-secondary">
-                <i class="fa fa-plug"></i> Test Connection
-              </button>
+              
+              <div class="copilot-settings-tab-content" id="copilot-settings-ui">
+                <div class="copilot-setting-item">
+                  <span class="copilot-setting-label">Theme</span>
+                  <select id="copilot-theme-selector" class="copilot-select">
+                    <option value="dark">Dark</option>
+                    <option value="light">Light</option>
+                    <option value="auto">Auto</option>
+                  </select>
+                </div>
+                <div class="copilot-setting-item">
+                  <span class="copilot-setting-label">Animations</span>
+                  <label class="copilot-toggle">
+                    <input type="checkbox" id="copilot-animations-toggle" checked>
+                    <span class="copilot-toggle-slider"></span>
+                  </label>
+                </div>
+                <div class="copilot-setting-item">
+                  <span class="copilot-setting-label">Show Typing Indicator</span>
+                  <label class="copilot-toggle">
+                    <input type="checkbox" id="copilot-typing-toggle" checked>
+                    <span class="copilot-toggle-slider"></span>
+                  </label>
+                </div>
+                <div class="copilot-setting-item">
+                  <span class="copilot-setting-label">Smart Suggestions</span>
+                  <label class="copilot-toggle">
+                    <input type="checkbox" id="copilot-suggestions-toggle" checked>
+                    <span class="copilot-toggle-slider"></span>
+                  </label>
+                </div>
+              </div>
+              
+              <div class="copilot-settings-tab-content" id="copilot-settings-voice">
+                <div class="copilot-setting-item">
+                  <span class="copilot-setting-label">Voice Input</span>
+                  <label class="copilot-toggle">
+                    <input type="checkbox" id="copilot-voice-input-toggle" ${this.options.voiceInput ? 'checked' : ''}>
+                    <span class="copilot-toggle-slider"></span>
+                  </label>
+                </div>
+                <div class="copilot-setting-item">
+                  <span class="copilot-setting-label">Voice Language</span>
+                  <select id="copilot-voice-lang" class="copilot-select">
+                    <option value="en-US">English (US)</option>
+                    <option value="en-GB">English (UK)</option>
+                    <option value="es-ES">Spanish</option>
+                    <option value="fr-FR">French</option>
+                    <option value="de-DE">German</option>
+                  </select>
+                </div>
+                <div class="copilot-setting-item">
+                  <span class="copilot-setting-label">Read Responses Aloud</span>
+                  <label class="copilot-toggle">
+                    <input type="checkbox" id="copilot-tts-toggle">
+                    <span class="copilot-toggle-slider"></span>
+                  </label>
+                </div>
+              </div>
             </div>
           </div>
           
@@ -211,6 +454,12 @@
                 </button>
                 <button class="copilot-input-action-btn" id="copilot-code-mode" title="Code Mode">
                   <i class="fa fa-code"></i>
+                </button>
+                <button class="copilot-input-action-btn" id="copilot-voice-btn" title="Voice Input" ${!this.options.voiceInput ? 'style="display: none;"' : ''}>
+                  <i class="fa fa-microphone"></i>
+                </button>
+                <button class="copilot-input-action-btn" id="copilot-settings-toggle" title="Settings">
+                  <i class="fa fa-cog"></i>
                 </button>
               </div>
               <textarea 
@@ -235,23 +484,49 @@
           <div class="copilot-empty-icon">
             <i class="fa fa-robot"></i>
           </div>
-          <h4 class="copilot-empty-title">Welcome to Bumble Bee!</h4>
+          <h4 class="copilot-empty-title">Welcome to Enhanced Bumble Bee!</h4>
           <p class="copilot-empty-subtitle">
-            I'm your Frappe expert assistant, ready to help with DocTypes, scripts, workflows, and more!
-            <br><small style="color: #888;">Note: Make sure Copilot Chat Configuration is set up in Setup menu.</small>
+            I'm your enhanced Frappe expert assistant with modern AI capabilities, ready to help with DocTypes, scripts, workflows, and more!
+            <br><small style="color: #888;">✨ Now featuring voice input, smart suggestions, and enhanced UI</small>
           </p>
-          <div class="copilot-suggestions">
-            <div class="copilot-suggestion" data-text="How do I create a new doctype?">
-              Create DocType
+          <div class="copilot-quick-actions">
+            <button class="copilot-quick-action" data-text="How do I create a new doctype?">
+              <i class="fa fa-file-o"></i>
+              <span>Create DocType</span>
+            </button>
+            <button class="copilot-quick-action" data-text="How do I customize a form?">
+              <i class="fa fa-edit"></i>
+              <span>Customize Form</span>
+            </button>
+            <button class="copilot-quick-action" data-text="How do I create a custom script?">
+              <i class="fa fa-code"></i>
+              <span>Custom Script</span>
+            </button>
+            <button class="copilot-quick-action" data-text="How do I backup my data?">
+              <i class="fa fa-shield"></i>
+              <span>Backup Data</span>
+            </button>
+            <button class="copilot-quick-action" data-text="Show me the database schema">
+              <i class="fa fa-database"></i>
+              <span>Database Schema</span>
+            </button>
+            <button class="copilot-quick-action" data-text="Help me debug an error">
+              <i class="fa fa-bug"></i>
+              <span>Debug Error</span>
+            </button>
+          </div>
+          <div class="copilot-feature-highlights">
+            <div class="copilot-feature">
+              <i class="fa fa-microphone"></i>
+              <span>Voice Input</span>
             </div>
-            <div class="copilot-suggestion" data-text="How do I customize a form?">
-              Customize Form
+            <div class="copilot-feature">
+              <i class="fa fa-magic"></i>
+              <span>Smart Suggestions</span>
             </div>
-            <div class="copilot-suggestion" data-text="How do I create a custom script?">
-              Custom Script
-            </div>
-            <div class="copilot-suggestion" data-text="How do I backup my data?">
-              Backup Data
+            <div class="copilot-feature">
+              <i class="fa fa-bolt"></i>
+              <span>Context Aware</span>
             </div>
           </div>
         </div>
@@ -304,6 +579,12 @@
       // Session panel event listeners
       this.attachSessionPanelListeners();
 
+      // Enhanced features event listeners
+      this.attachEnhancedEventListeners();
+      
+      // Settings panel event listeners
+      this.attachSettingsPanelListeners();
+
       // Context panel event listeners
       this.attachContextPanelListeners();
       
@@ -324,27 +605,6 @@
 
       // Settings panel controls
       this.attachSettingsPanelListeners();
-    }
-
-    attachSettingsPanelListeners() {
-      const providerSelector = this.container.querySelector('#copilot-provider-selector');
-      const refreshConfigsBtn = this.container.querySelector('#copilot-refresh-configs');
-      const testConnectionBtn = this.container.querySelector('#copilot-test-connection');
-
-      if (providerSelector) {
-        providerSelector.addEventListener('change', (e) => this.switchConfiguration(e.target.value));
-      }
-
-      if (refreshConfigsBtn) {
-        refreshConfigsBtn.addEventListener('click', () => this.loadAvailableConfigurations());
-      }
-
-      if (testConnectionBtn) {
-        testConnectionBtn.addEventListener('click', () => this.testConnection());
-      }
-
-      // Load configurations when settings are first rendered
-      this.loadAvailableConfigurations();
     }
 
     attachContextPanelListeners() {
@@ -453,6 +713,120 @@
       if (codeModeBtn) {
         codeModeBtn.addEventListener('click', () => this.toggleCodeMode());
       }
+    }
+
+    // Enhanced features event listeners
+    attachEnhancedEventListeners() {
+      // Voice input button
+      const voiceBtn = this.container.querySelector('#copilot-voice-btn');
+      if (voiceBtn) {
+        voiceBtn.addEventListener('click', () => this.toggleVoiceInput());
+      }
+
+      // Settings toggle button
+      const settingsToggleBtn = this.container.querySelector('#copilot-settings-toggle');
+      if (settingsToggleBtn) {
+        settingsToggleBtn.addEventListener('click', () => this.toggleSettings());
+      }
+
+      // Quick action buttons
+      const quickActions = this.container.querySelectorAll('.copilot-quick-action');
+      quickActions.forEach(action => {
+        action.addEventListener('click', () => {
+          const text = action.getAttribute('data-text');
+          const input = this.container.querySelector('#copilot-input');
+          if (input) {
+            input.value = text;
+            this.sendMessage();
+          }
+        });
+      });
+
+      // Settings tabs
+      const settingsTabs = this.container.querySelectorAll('.copilot-settings-tab');
+      settingsTabs.forEach(tab => {
+        tab.addEventListener('click', () => {
+          this.switchSettingsTab(tab.dataset.tab);
+        });
+      });
+
+      // Close settings button
+      const closeSettingsBtn = this.container.querySelector('#copilot-close-settings');
+      if (closeSettingsBtn) {
+        closeSettingsBtn.addEventListener('click', () => this.toggleSettings());
+      }
+    }
+
+    // Enhanced settings panel listeners
+    attachSettingsPanelListeners() {
+      const providerSelector = this.container.querySelector('#copilot-provider-selector');
+      const refreshConfigsBtn = this.container.querySelector('#copilot-refresh-configs');
+      const testConnectionBtn = this.container.querySelector('#copilot-test-connection');
+
+      // UI Preferences
+      const themeSelector = this.container.querySelector('#copilot-theme-selector');
+      const animationsToggle = this.container.querySelector('#copilot-animations-toggle');
+      const typingToggle = this.container.querySelector('#copilot-typing-toggle');
+      const suggestionsToggle = this.container.querySelector('#copilot-suggestions-toggle');
+
+      // Voice settings
+      const voiceInputToggle = this.container.querySelector('#copilot-voice-input-toggle');
+      const voiceLangSelector = this.container.querySelector('#copilot-voice-lang');
+      const ttsToggle = this.container.querySelector('#copilot-tts-toggle');
+
+      if (providerSelector) {
+        providerSelector.addEventListener('change', (e) => this.switchConfiguration(e.target.value));
+      }
+
+      if (refreshConfigsBtn) {
+        refreshConfigsBtn.addEventListener('click', () => this.loadAvailableConfigurations());
+      }
+
+      if (testConnectionBtn) {
+        testConnectionBtn.addEventListener('click', () => this.testConnection());
+      }
+
+      // Theme selector
+      if (themeSelector) {
+        themeSelector.value = this.userPreferences.theme || 'dark';
+        themeSelector.addEventListener('change', (e) => this.changeTheme(e.target.value));
+      }
+
+      // Animations toggle
+      if (animationsToggle) {
+        animationsToggle.checked = this.userPreferences.animations !== false;
+        animationsToggle.addEventListener('change', (e) => this.toggleAnimations(e.target.checked));
+      }
+
+      // Typing indicator toggle
+      if (typingToggle) {
+        typingToggle.checked = this.userPreferences.showTyping !== false;
+        typingToggle.addEventListener('change', (e) => this.toggleTypingIndicator(e.target.checked));
+      }
+
+      // Smart suggestions toggle
+      if (suggestionsToggle) {
+        suggestionsToggle.checked = this.userPreferences.autoSuggest !== false;
+        suggestionsToggle.addEventListener('change', (e) => this.toggleSmartSuggestions(e.target.checked));
+      }
+
+      // Voice input toggle
+      if (voiceInputToggle) {
+        voiceInputToggle.addEventListener('change', (e) => this.toggleVoiceInputSetting(e.target.checked));
+      }
+
+      // Voice language selector
+      if (voiceLangSelector) {
+        voiceLangSelector.addEventListener('change', (e) => this.changeVoiceLanguage(e.target.value));
+      }
+
+      // Text-to-speech toggle
+      if (ttsToggle) {
+        ttsToggle.addEventListener('change', (e) => this.toggleTTS(e.target.checked));
+      }
+
+      // Load configurations when settings are first rendered
+      this.loadAvailableConfigurations();
     }
 
     sendMessage() {
@@ -655,7 +1029,21 @@
     }
 
     showLoading() {
+      console.log('showLoading called, userPreferences:', this.userPreferences);
       this.isLoading = true;
+      
+      // Always try to show typing indicator first
+      const typingEl = this.container.querySelector('#copilot-typing');
+      console.log('Typing element found:', typingEl);
+      
+      if (typingEl) {
+        typingEl.style.display = 'flex';
+        this.scrollToBottom();
+        console.log('Typing indicator should now be visible');
+        return;
+      }
+      
+      // Fallback to original loading if typing indicator not found
       const messagesContainer = this.container.querySelector('#copilot-messages');
       
       const loadingEl = document.createElement('div');
@@ -680,10 +1068,21 @@
     }
 
     hideLoading() {
+      console.log('hideLoading called');
       this.isLoading = false;
+      
+      // Hide typing indicator
+      const typingEl = this.container.querySelector('#copilot-typing');
+      if (typingEl) {
+        typingEl.style.display = 'none';
+        console.log('Typing indicator hidden');
+      }
+      
+      // Remove fallback loading message
       const loadingEl = this.container.querySelector('#copilot-loading-message');
       if (loadingEl) {
         loadingEl.remove();
+        console.log('Loading message removed');
       }
     }
 
@@ -2929,6 +3328,246 @@
       this.renderMessages();
       this.saveChatHistory();
       this.showNotification('Chat session cleared', 'success');
+    }
+  };
+
+  // Enhanced Methods for Modern AI Assistant Features
+  
+  // Voice input functionality
+  CopilotChat.prototype.toggleVoiceInput = function() {
+    if (!this.voiceRecognition) {
+      this.showToast('Voice recognition not supported', 'error');
+      return;
+    }
+
+    if (this.isRecording) {
+      this.voiceRecognition.stop();
+    } else {
+      this.voiceRecognition.start();
+    }
+  };
+
+  CopilotChat.prototype.updateVoiceButton = function() {
+    const voiceBtn = this.container.querySelector('#copilot-voice-btn');
+    if (voiceBtn) {
+      const icon = voiceBtn.querySelector('i');
+      if (this.isRecording) {
+        icon.className = 'fa fa-stop';
+        voiceBtn.classList.add('recording');
+        voiceBtn.title = 'Stop Recording';
+      } else {
+        icon.className = 'fa fa-microphone';
+        voiceBtn.classList.remove('recording');
+        voiceBtn.title = 'Voice Input';
+      }
+    }
+  };
+
+  // Settings panel functionality
+  CopilotChat.prototype.switchSettingsTab = function(tabName) {
+    // Remove active class from all tabs and content
+    this.container.querySelectorAll('.copilot-settings-tab').forEach(tab => {
+      tab.classList.remove('active');
+    });
+    this.container.querySelectorAll('.copilot-settings-tab-content').forEach(content => {
+      content.classList.remove('active');
+    });
+
+    // Add active class to selected tab and content
+    const selectedTab = this.container.querySelector(`[data-tab="${tabName}"]`);
+    const selectedContent = this.container.querySelector(`#copilot-settings-${tabName}`);
+    
+    if (selectedTab && selectedContent) {
+      selectedTab.classList.add('active');
+      selectedContent.classList.add('active');
+    }
+  };
+
+  // Theme management
+  CopilotChat.prototype.changeTheme = function(theme) {
+    this.userPreferences.theme = theme;
+    this.currentTheme = theme;
+    this.saveUserPreferences();
+    
+    // Apply theme to the modal container
+    const modal = this.container.closest('.copilot-modal');
+    if (modal) {
+      modal.className = modal.className.replace(/theme-\w+/, '');
+      modal.classList.add(`theme-${theme}`);
+    }
+    
+    this.showToast(`Theme changed to ${theme}`, 'success');
+  };
+
+  // Animation controls
+  CopilotChat.prototype.toggleAnimations = function(enabled) {
+    this.userPreferences.animations = enabled;
+    this.saveUserPreferences();
+    
+    const modal = this.container.closest('.copilot-modal');
+    if (modal) {
+      if (enabled) {
+        modal.classList.remove('no-animations');
+      } else {
+        modal.classList.add('no-animations');
+      }
+    }
+    
+    this.showToast(`Animations ${enabled ? 'enabled' : 'disabled'}`, 'info');
+  };
+
+  // Typing indicator controls
+  CopilotChat.prototype.toggleTypingIndicator = function(enabled) {
+    this.userPreferences.showTyping = enabled;
+    this.saveUserPreferences();
+    this.showToast(`Typing indicator ${enabled ? 'enabled' : 'disabled'}`, 'info');
+  };
+
+  CopilotChat.prototype.showTypingIndicator = function() {
+    // Show typing indicator by default, only hide if explicitly disabled
+    const showTyping = this.userPreferences && this.userPreferences.showTyping !== false;
+    if (!showTyping) return;
+    
+    const typingEl = this.container.querySelector('#copilot-typing');
+    if (typingEl) {
+      typingEl.style.display = 'flex';
+      this.scrollToBottom();
+    }
+  };
+
+  CopilotChat.prototype.hideTypingIndicator = function() {
+    const typingEl = this.container.querySelector('#copilot-typing');
+    if (typingEl) {
+      typingEl.style.display = 'none';
+    }
+  };
+
+  // Smart suggestions
+  CopilotChat.prototype.toggleSmartSuggestions = function(enabled) {
+    this.userPreferences.autoSuggest = enabled;
+    this.saveUserPreferences();
+    this.showToast(`Smart suggestions ${enabled ? 'enabled' : 'disabled'}`, 'info');
+  };
+
+  // Voice settings
+  CopilotChat.prototype.toggleVoiceInputSetting = function(enabled) {
+    this.userPreferences.voiceEnabled = enabled;
+    this.options.voiceInput = enabled;
+    this.saveUserPreferences();
+    
+    const voiceBtn = this.container.querySelector('#copilot-voice-btn');
+    if (voiceBtn) {
+      voiceBtn.style.display = enabled ? 'block' : 'none';
+    }
+    
+    this.showToast(`Voice input ${enabled ? 'enabled' : 'disabled'}`, 'info');
+  };
+
+  CopilotChat.prototype.changeVoiceLanguage = function(lang) {
+    if (this.voiceRecognition) {
+      this.voiceRecognition.lang = lang;
+    }
+    this.userPreferences.voiceLang = lang;
+    this.saveUserPreferences();
+    this.showToast(`Voice language changed to ${lang}`, 'info');
+  };
+
+  CopilotChat.prototype.toggleTTS = function(enabled) {
+    this.userPreferences.ttsEnabled = enabled;
+    this.saveUserPreferences();
+    this.showToast(`Text-to-speech ${enabled ? 'enabled' : 'disabled'}`, 'info');
+  };
+
+  // Enhanced message display with typing animation
+  CopilotChat.prototype.addMessageWithTyping = function(role, content) {
+    if (role === 'assistant' && this.userPreferences.showTyping) {
+      this.showTypingIndicator();
+      
+      // Simulate typing delay
+      setTimeout(() => {
+        this.hideTypingIndicator();
+        this.addMessage(role, content);
+        
+        // Read aloud if TTS is enabled
+        if (this.userPreferences.ttsEnabled && this.speechSynthesis) {
+          this.speakText(content);
+        }
+      }, 1500);
+    } else {
+      this.addMessage(role, content);
+    }
+  };
+
+  // Text-to-speech functionality
+  CopilotChat.prototype.speakText = function(text) {
+    if (!this.speechSynthesis || !this.userPreferences.ttsEnabled) return;
+    
+    // Cancel any ongoing speech
+    this.speechSynthesis.cancel();
+    
+    // Create utterance
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = 0.8;
+    utterance.pitch = 1;
+    utterance.volume = 0.8;
+    
+    this.speechSynthesis.speak(utterance);
+  };
+
+  // Toast notifications
+  CopilotChat.prototype.showToast = function(message, type = 'info') {
+    // Create toast container if it doesn't exist
+    let toastContainer = document.querySelector('.copilot-toast-container');
+    if (!toastContainer) {
+      toastContainer = document.createElement('div');
+      toastContainer.className = 'copilot-toast-container';
+      document.body.appendChild(toastContainer);
+    }
+
+    // Create toast element
+    const toast = document.createElement('div');
+    toast.className = `copilot-toast copilot-toast-${type}`;
+    toast.innerHTML = `
+      <div class="copilot-toast-content">
+        <i class="fa fa-${this.getToastIcon(type)}"></i>
+        <span>${message}</span>
+      </div>
+    `;
+
+    toastContainer.appendChild(toast);
+
+    // Animate in
+    setTimeout(() => toast.classList.add('show'), 100);
+
+    // Auto remove
+    setTimeout(() => {
+      toast.classList.remove('show');
+      setTimeout(() => toast.remove(), 300);
+    }, 3000);
+  };
+
+  CopilotChat.prototype.getToastIcon = function(type) {
+    const icons = {
+      success: 'check-circle',
+      error: 'exclamation-circle',
+      warning: 'warning',
+      info: 'info-circle'
+    };
+    return icons[type] || 'info-circle';
+  };
+
+  // Override addMessage to use enhanced version
+  const originalAddMessage = CopilotChat.prototype.addMessage;
+  CopilotChat.prototype.addMessage = function(role, content) {
+    // Call original method
+    originalAddMessage.call(this, role, content);
+    
+    // Add enhanced features
+    if (role === 'assistant' && this.userPreferences.ttsEnabled && this.speechSynthesis) {
+      // Add a small delay to avoid overlapping with typing animation
+      setTimeout(() => {
+        this.speakText(content);
+      }, 500);
     }
   };
 
