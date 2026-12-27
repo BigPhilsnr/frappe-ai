@@ -1,22 +1,25 @@
-// Import the main Vue component like your examples
-import AIAssistant from "../vue_ai_portal/src/components/AIAssistant.vue";
+// AIAssistant is exposed globally by copilot_vue.iife.js (loaded before this file)
+const AIAssistant = (typeof window.CopilotVue !== 'undefined' && window.CopilotVue.AIAssistant) || {
+  template: '<div class="ai-assistant-fallback">AI Assistant component not available</div>'
+};
 
-// Vue configuration like your examples
-Vue.config.silent = true;
-Vue.config.devtools = true;
+// Vue configuration — only if Vue 2 is available on this page
+if (typeof Vue !== 'undefined' && Vue.config) {
+  Vue.config.silent = true;
+  Vue.config.devtools = true;
 
-// Vue filters like your examples
-Vue.filter("formatTime", function (timestamp) {
-    return new Date(timestamp).toLocaleTimeString();
-});
+  Vue.filter("formatTime", function (timestamp) {
+      return new Date(timestamp).toLocaleTimeString();
+  });
 
-Vue.filter("formatDate", function (value) {
-    if (!value) return '';
-    var year = value.substring(0, 4);
-    var month = value.substring(5, 7);
-    var day = value.substring(8, 10);
-    return day + "-" + month + "-" + year;
-});
+  Vue.filter("formatDate", function (value) {
+      if (!value) return '';
+      var year = value.substring(0, 4);
+      var month = value.substring(5, 7);
+      var day = value.substring(8, 10);
+      return day + "-" + month + "-" + year;
+  });
+}
 
 frappe.provide('frappe.AIApp');
 

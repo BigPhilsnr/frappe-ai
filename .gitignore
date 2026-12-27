@@ -5,3 +5,6 @@
 tags
 node_modules
 __pycache__
+# runtime data / local backups
+chroma_db/
+*.backup
